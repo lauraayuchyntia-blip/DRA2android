@@ -489,4 +489,37 @@ void GlesRenderer::render(const TouchInput& input, bool has_iso) {
     glBindVertexArray(0);
 }
 
+
+void GlesRenderer::renderGsDrawList(const GsHleContext& gs) {
+    const auto& cmds = gs.drawList();
+    if (cmds.empty() || color_prog_ == 0 || quad_vao_ == 0) return;
+
+    // Replay GS HLE vertices into normalized screen space (NTSC 640x448 reference)
+    // Uses color_prog_ for lightweight PowerVR GE8320 compatibility.
+    glDisable(GL_DEPTH_TEST);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glBindVertexArray(quad_vao_);
+    for (const auto& cmd : cmds) {
+        if (cmd.vertices.empty()) continue;
+        float minx = 1e9f, miny = 1e9f, maxx = -1e9f, maxy = -1e9f;
+        for (const auto& v : cmd.vertices) {
+            minx = std::min(minx, v.x); maxx = std::max(maxx, v.x);
+            miny = std::min(miny, v.y); maxy = std::max(maxy, v.y);
+        }
+        float cx = ((minx + maxx) * 0.5f) / 640.0f;
+        float cy = ((miny + maxy) * 0.5f) / 448.0f;
+        float hw = std::max(0.002f, ((maxx - minx) * 0.5f) / 640.0f);
+        float hh = std::max(0.002f, ((maxy - miny) * 0.5f) / 448.0f);
+        const auto& v0 = cmd.vertices[0];
+        float a = std::min(1.0f, static_cast<float>(v0.a) / 128.0f);
+        drawColorQuad(cx, cy, hw, hh,
+                      static_cast<float>(v0.r) / 255.0f,
+                      static_cast<float>(v0.g) / 255.0f,
+                      static_cast<float>(v0.b) / 255.0f,
+                      a);
+    }
+    glBindVertexArray(0);
+}
+
 } // namespace dra2

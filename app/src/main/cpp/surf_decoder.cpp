@@ -108,7 +108,55 @@ bool decodeSurfFrame(const uint8_t* data, uint32_t size, uint32_t frame_index, D
         return true;
     }
 
-    error = "Unsupported surf bpp_code (TODO: add 4bpp/32bpp formats when observed in other .RES)";
+    if (bpp_code == 0x06) {
+        // 4-bit paletted surface (16-color CLUT, 64 bytes; packed 2 pixels/byte)
+        size_t packed_bytes = (pixel_count + 1u) / 2u;
+        if (clut_off + 64u > size || mip0_off + packed_bytes > size) {
+            error = "surf 4bpp CLUT/mip0 out of bounds";
+            return false;
+        }
+        const uint8_t* clut = data + clut_off;
+        const uint8_t* pixels = data + mip0_off;
+        out.width = width;
+        out.height = height;
+        out.mip_levels = mip_levels;
+        out.frame_count = frame_count;
+        out.rgba.resize(pixel_count * 4u);
+        for (size_t i = 0; i < pixel_count; ++i) {
+            uint8_t byte = pixels[i >> 1];
+            uint8_t c_idx = (i & 1u) ? static_cast<uint8_t>((byte >> 4) & 0x0Fu) : static_cast<uint8_t>(byte & 0x0Fu);
+            const uint8_t* c = clut + static_cast<size_t>(c_idx) * 4u;
+            out.rgba[i * 4u + 0] = c[0];
+            out.rgba[i * 4u + 1] = c[1];
+            out.rgba[i * 4u + 2] = c[2];
+            out.rgba[i * 4u + 3] = ps2AlphaToRgba8(c[3]);
+        }
+        return true;
+    }
+
+    if (bpp_code == 0x00 || bpp_code == 0x08) {
+        // 32-bit direct RGBA8888 surface (PS2 alpha scaled 0x80 -> 0xFF)
+        size_t byte_len = pixel_count * 4u;
+        if (mip0_off + byte_len > size) {
+            error = "surf 32bpp mip0 out of bounds";
+            return false;
+        }
+        const uint8_t* src = data + mip0_off;
+        out.width = width;
+        out.height = height;
+        out.mip_levels = mip_levels;
+        out.frame_count = frame_count;
+        out.rgba.resize(byte_len);
+        for (size_t i = 0; i < pixel_count; ++i) {
+            out.rgba[i * 4u + 0] = src[i * 4u + 0];
+            out.rgba[i * 4u + 1] = src[i * 4u + 1];
+            out.rgba[i * 4u + 2] = src[i * 4u + 2];
+            out.rgba[i * 4u + 3] = ps2AlphaToRgba8(src[i * 4u + 3]);
+        }
+        return true;
+    }
+
+    error = "Unsupported surf bpp_code";
     return false;
 }
 

@@ -1,6 +1,9 @@
 #pragma once
 
 #include <cstdint>
+#include <string>
+
+#include "gs_hle.h"
 
 namespace dra2 {
 
@@ -24,9 +27,18 @@ struct TargetElfMeta {
     static constexpr uint32_t kDrawingAddr              = 0x00427900u;
 };
 
-// TODO (Phase 2): Hook generated MIPS R5900 -> C++ recompiled functions here.
-// Phase 1 intentionally fails loudly / returns false instead of faking game logic.
+struct RecompSectionInfo {
+    const char* name;
+    uint32_t vaddr;
+    bool linked;
+};
+
+// Runtime boundary connecting PS2Recomp-generated SLUS_210.67 code to Android GLES3/GS HLE.
+// Fails loudly when a recompiled section is not yet linked rather than faking game logic.
 bool recompInitFromIso();
 void recompStepFrame(uint16_t pad_buttons);
+bool recompDispatchSection(uint32_t vaddr, uint16_t pad_buttons, std::string& out_error);
+const RecompSectionInfo* recompSectionTable(size_t& out_count);
+GsHleContext& recompGetGsContext();
 
 } // namespace dra2

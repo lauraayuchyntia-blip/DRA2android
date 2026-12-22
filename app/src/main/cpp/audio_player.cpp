@@ -3,16 +3,27 @@
 #include <SLES/OpenSLES.h>
 #include <SLES/OpenSLES_Android.h>
 #include <android/log.h>
+#include <algorithm>
+#include <cstring>
 
 #define ALOGE(...) __android_log_print(ANDROID_LOG_ERROR, "DRA2_AUDIO", __VA_ARGS__)
 
 namespace dra2 {
+
+namespace {
+void slBufferCallback(SLAndroidSimpleBufferQueueItf /*bq*/, void* context) {
+    if (auto* player = static_cast<AudioPlayer*>(context)) {
+        player->onBufferComplete();
+    }
+}
+} // namespace
 
 AudioPlayer::~AudioPlayer() {
     shutdown();
 }
 
 void AudioPlayer::shutdown() {
+    playing_.store(false);
     if (player_obj_) {
         auto obj = static_cast<SLObjectItf>(player_obj_);
         (*obj)->Destroy(obj);
@@ -107,6 +118,7 @@ bool AudioPlayer::init(uint32_t sample_rate) {
         return false;
     }
 
+    (*queueItf)->RegisterCallback(queueItf, slBufferCallback, this);
     (*playItf)->SetPlayState(playItf, SL_PLAYSTATE_PLAYING);
 
     engine_obj_ = eng;
@@ -120,19 +132,67 @@ bool AudioPlayer::init(uint32_t sample_rate) {
     return true;
 }
 
-bool AudioPlayer::playPcm16Mono(const std::vector<int16_t>& pcm, uint32_t sample_rate) {
+bool AudioPlayer::enqueueNextChunk() {
+    if (!queue_itf_ || stream_pcm_.empty()) return false;
+    if (read_cursor_ >= stream_pcm_.size()) {
+        if (looping_) {
+            read_cursor_ = 0;
+        } else {
+            playing_.store(false);
+            return false;
+        }
+    }
+
+    size_t remaining = stream_pcm_.size() - read_cursor_;
+    size_t count = std::min(kChunkSamples, remaining);
+    int16_t* dst = ring_[ring_idx_];
+    std::memcpy(dst, stream_pcm_.data() + read_cursor_, count * sizeof(int16_t));
+    read_cursor_ += count;
+    ring_idx_ ^= 1;
+
+    auto queueItf = static_cast<SLAndroidSimpleBufferQueueItf>(queue_itf_);
+    SLresult res = (*queueItf)->Enqueue(
+        queueItf,
+        dst,
+        static_cast<SLuint32>(count * sizeof(int16_t))
+    );
+    return res == SL_RESULT_SUCCESS;
+}
+
+void AudioPlayer::onBufferComplete() {
+    std::lock_guard<std::mutex> lock(buf_mutex_);
+    if (!playing_.load()) return;
+    enqueueNextChunk();
+}
+
+void AudioPlayer::stop() {
+    std::lock_guard<std::mutex> lock(buf_mutex_);
+    playing_.store(false);
+    read_cursor_ = 0;
+    if (queue_itf_) {
+        auto queueItf = static_cast<SLAndroidSimpleBufferQueueItf>(queue_itf_);
+        (*queueItf)->Clear(queueItf);
+    }
+}
+
+bool AudioPlayer::playPcm16Mono(const std::vector<int16_t>& pcm, uint32_t sample_rate, bool loop) {
     if (pcm.empty()) return false;
     if (!init(sample_rate)) return false;
 
+    std::lock_guard<std::mutex> lock(buf_mutex_);
     auto queueItf = static_cast<SLAndroidSimpleBufferQueueItf>(queue_itf_);
     (*queueItf)->Clear(queueItf);
-    active_buf_ = pcm;
-    SLresult res = (*queueItf)->Enqueue(
-        queueItf,
-        active_buf_.data(),
-        static_cast<SLuint32>(active_buf_.size() * sizeof(int16_t))
-    );
-    return res == SL_RESULT_SUCCESS;
+    stream_pcm_ = pcm;
+    read_cursor_ = 0;
+    looping_ = loop;
+    ring_idx_ = 0;
+    playing_.store(true);
+
+    bool ok = enqueueNextChunk();
+    if (ok && (read_cursor_ < stream_pcm_.size() || looping_)) {
+        enqueueNextChunk();
+    }
+    return ok;
 }
 
 } // namespace dra2

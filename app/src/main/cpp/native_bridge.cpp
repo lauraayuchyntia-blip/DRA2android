@@ -9,6 +9,7 @@
 #include "banm_loader.h"
 #include "bmsh_decoder.h"
 #include "body_loader.h"
+#include "engine_diagnostics.h"
 #include "gles_renderer.h"
 #include "iso9660.h"
 #include "lua_loader.h"
@@ -16,6 +17,7 @@
 #include "rdms_decoder.h"
 #include "recomp_bridge.h"
 #include "res_archive.h"
+#include "skeleton_skinning.h"
 #include "surf_decoder.h"
 #include "touch_input.h"
 #include "wave_decoder.h"
@@ -29,12 +31,14 @@ dra2::GlesRenderer g_renderer;
 dra2::TouchInput g_input;
 dra2::AudioPlayer g_audio;
 dra2::LuaRuntimeHost g_lua_host;
+dra2::SkeletonPalette g_skeleton;
+dra2::EngineDiagnostics g_diag;
 std::vector<uint8_t> g_active_res_raw;
 int g_wave_index = 0;
 std::vector<std::string> g_res_files;
 int g_res_index = 0;
 int g_bmsh_index = 0;
-std::string g_status = "Phase 8 · OpenGL ES 3.0 · OpenSL ES · Lua Host · Pilih file ISO SLUS_210.67";
+std::string g_status = "Phase 9 · OpenGL ES 3.0 · OpenSL ES · Lua Host · Pilih file ISO SLUS_210.67";
 
 std::string loadCurrentArchiveAndAssets() {
     if (!g_iso.isOpen() || g_res_files.empty()) {
@@ -148,6 +152,7 @@ std::string loadCurrentArchiveAndAssets() {
         std::string err;
         if (dra2::decodeBodySkeleton(ptr, sz, body, err)) {
             bones = body.bones.size();
+            g_skeleton.buildFromBody(body);
         }
     }
 
@@ -184,6 +189,17 @@ std::string loadCurrentArchiveAndAssets() {
         }
     }
 
+    g_diag.iso_open = g_iso.isOpen();
+    g_diag.elf_verified = (g_iso.find(dra2::TargetElfMeta::kBootElf) != nullptr);
+    g_diag.shared_sfx_found = (g_iso.find("SHAREDSO.RES") != nullptr);
+    g_diag.streams_found = (g_iso.find("STREAMS.RES") != nullptr);
+    g_diag.res_count = g_res_files.size();
+    g_diag.active_bones = bones;
+    g_diag.active_anims = anims_ok;
+    g_diag.active_lua_scripts = lua_scripts.size();
+    g_diag.active_gs_tags = dra2::recompGetGsContext().gifTagsProcessed();
+    g_diag.active_tris = tris;
+    g_diag.active_textures = static_cast<uint32_t>(decoded_tex.size());
     std::ostringstream os;
     os << "[" << (g_res_index + 1) << "/" << g_res_files.size() << "] "
        << path << " · tex=" << decoded_tex.size() << "/" << surf_indices.size()
@@ -244,7 +260,11 @@ Java_com_dra2_nativeport_Dra2Native_onOpenIsoFd(JNIEnv* env, jobject, jint fd) {
     }
 
     const bool has_elf = g_iso.find(dra2::TargetElfMeta::kBootElf) != nullptr;
+    const bool has_shared_sfx = g_iso.find("SHAREDSO.RES") != nullptr;
+    const bool has_streams = g_iso.find("STREAMS.RES") != nullptr;
     g_status = (has_elf ? "SLUS_210.67 OK · " : "ELF belum ketemu · ") + loadCurrentArchiveAndAssets();
+    if (has_shared_sfx) g_status += " · SHAREDSO";
+    if (has_streams) g_status += " · STREAMS";
     LOGI("%s", g_status.c_str());
     return env->NewStringUTF(g_status.c_str());
 }
@@ -411,12 +431,20 @@ Java_com_dra2_nativeport_Dra2Native_onPlayNextSfx(JNIEnv* env, jobject) {
         g_status = "Wave decode fail: " + err;
         return env->NewStringUTF(g_status.c_str());
     }
-    bool ok = g_audio.playPcm16Mono(w.pcm, w.sample_rate);
+    bool ok = g_audio.playPcm16Mono(w.pcm, w.sample_rate, false);
     std::ostringstream os;
     os << (ok ? "Play SFX " : "Audio init fail ") << (idx_sel + 1) << "/" << waves.size()
        << " · " << w.sample_rate << " Hz · " << w.pcm.size() << " smp";
     g_status = os.str();
     return env->NewStringUTF(g_status.c_str());
+}
+
+
+JNIEXPORT jstring JNICALL
+Java_com_dra2_nativeport_Dra2Native_getDiagnosticsReport(JNIEnv* env, jobject) {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    std::string rep = dra2::formatDiagnosticsReport(g_diag);
+    return env->NewStringUTF(rep.c_str());
 }
 
 } // extern "C"

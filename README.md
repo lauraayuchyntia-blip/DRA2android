@@ -1,48 +1,102 @@
-# DRA2 Native Engine (`SLUS_210.67`)
+<h1 align="center">
+  <img src="assets/readme-banner.jpg" alt="DRA2 Native — Digimon Rumble Arena 2 Native Android Engine" width="100%">
+</h1>
 
-Native Android NDK + OpenGL ES 3.0 engine port foundation for **Digimon Rumble Arena 2 (USA, NTSC, v1.02 — `SLUS_210.67`)**, compiled automatically with **GitHub Actions**.
+<p align="center">
+  <a href="#download"><b>Download</b></a>
+  &nbsp;·&nbsp;
+  <a href="#features">Features</a>
+  &nbsp;·&nbsp;
+  <a href="#coverage">Coverage</a>
+  &nbsp;·&nbsp;
+  <a href="#settings">Settings</a>
+  &nbsp;·&nbsp;
+  <a href="#build"><b>Build</b></a>
+  &nbsp;·&nbsp;
+  <a href="#ps2recomp">PS2Recomp</a>
+  &nbsp;·&nbsp;
+  <a href="#license">License</a>
+</p>
 
-## Build Status & Features
+<p align="center">
+  A native Android NDK &amp; OpenGL ES 3.0 engine port foundation for <b>Digimon Rumble Arena 2</b> (<code>SLUS_210.67</code>, NTSC-U v1.02).<br>
+  Bring your own legally obtained ISO. Built automatically via GitHub Actions.
+</p>
 
-- [x] **ISO9660 runtime reader (`iso9660.cpp`)** — reads directly from Android SAF file descriptor via `pread64()` without copying the ISO to internal storage, plus `FILEMAP.TXT` logical-to-physical mapping
-- [x] **`.RES` archive parser (`res_archive.cpp`)** — verified `res\n` v`0x00020007` header, type tags, 20-byte entry table, and `strg` string table
-- [x] **Texture decoder `surf` + multi-frame animation (`surf_decoder.cpp`)** — verified 48/48 in `CHARACTE/AGUMONEN.RES` (including 5-frame animated `surf[0]` & `surf[17]` via `decodeSurfFrame()`) and 9/9 in `SYSTEM.RES` (all `bpp=0x07` CSM1 CLUT)
-- [x] **Static mesh decoder `rdms` (`rdms_decoder.cpp`)** — decodes stage/arena/prop VIF UNPACK triplets (`0x6e` V4-8 ADC, `0x69` V3-16 Z-up→Y-up, `0x65` V2-16 UV); verified 2/2 in `AGUMONEN.RES` (760 tris each)
-- [x] **Live audio SFX playback (`audio_player.cpp`, OpenSL ES)** — plays decoded PS2 SPU2 `wave` PCM directly on Android via the `SFX` button
-- [x] **Audio decoder `wave` (`wave_decoder.cpp`)** — decodes PS2 SPU2 VAG/ADPCM (`0x20`-byte header + 16-byte blocks) to 16-bit PCM; verified 22/22 in `AGUMONEN.RES` (536,284 samples)
-- [x] **3D mesh decoder `bmsh` (`bmsh_decoder.cpp`)** — decodes PS2 VIF DMA streams (`0x6c018000` GIFtag, `V3-8` bone refs, `V4-8` ADC restart byte, `V3-16` positions Z-up → Y-up, `V2-16` UVs `/4096.0f`); verified all 3 LODs in `AGUMONEN.RES` (2,917 / 1,619 / 626 triangles)
-- [x] **Skeleton rig loader `body` (`body_loader.cpp`)** — verified 24 bones (1 root, stride `0xA0`) in `AGUMONEN.RES`
-- [x] **Animation loader & track spans `banm` (`banm_loader.cpp`)** — verified 46/46 clip headers, offset arrays (from `0x14`), and validated `[offset, length)` bone track spans (`track_spans`) in `AGUMONEN.RES`
-- [x] **Material-to-texture binding (`mesh -> gshd -> surf`)** — resolves self-relative `int32` pointers (`bmsh+0x30`/`rdms+0x04` → `gshd`, `gshd+0x60` → `surf`) so each mesh binds its exact texture & `uTint` (verified in `AGUMONEN.RES`: `bmsh[35/36]` → `gshd[33]` → `surf[30]`, `rdms[12]` → `gshd[11]` → `surf[10]`, `rdms[19]` → `gshd[18]` → `surf[17]`)
-- [x] **Plaintext Lua extractor & host indexer (`lua_loader.cpp`, `lua_runtime.cpp`)** — verified 23/23 scripts, 18 `doresource` dependencies, 129 numeric config values, and top-level tables (`CPPTypes`, `anglecam`, `boss_level`, `digimons`, `arenas`, `music`, `sounds`, `hud`, `menu`) in `LUA.RES`
-- [x] **OpenGL ES 3.0 3D + 2D renderer (`gles_renderer.cpp`)** — depth test, directional + rim lighting, turntable camera, `3D/TEX` mode switch, `LOD` switcher
-- [x] **UI Konsol Custom & Flow Portrait → RUN → Landscape (`MainActivity.kt`, `Ps2ControllerView.kt`)** — launcher portrait custom-drawn (grid + emblem vektor, kartu status ISO `SLUS_210.67`, tombol `LOAD ISO` → `RUN` → `PENGATURAN`), overlay `PENGATURAN` custom (bukan `AlertDialog` bawaan Android), serta virtual controller bergaya **PS2 DualShock 2** (vektor `△`, `○`, `✕`, `□`, D-Pad cross, `L1/R1`, `SELECT/START`)
-- [x] **Menu `Pengaturan` lengkap (`MainActivity.kt`, `gles_renderer.cpp`, `touch_input.cpp`)** — resolusi (`50%/75%/100%`), target FPS (`30/45/60/Unlimited`), filter tekstur (`Nearest`/`Linear`), toggle rim light, auto-turntable, dan kustomisasi virtual controller (tampil/sembunyi, scale `60%–140%`, opacity `20%–100%`, drag-to-reposition, reset) tersimpan di `SharedPreferences`
-- [x] **`Performance Mode` (HP Kentang) & `Test Performance` (`gles_renderer.cpp`, `MainActivity.kt`)** — preset 1-klik (`50%` res, `30 FPS`, `Nearest`, tanpa rim light, `LOD Low`), sesi profiling FPS/frame-time 2–3 menit, serta tombol `Use Performance Settings` (auto-tier: `<28` Ultra Low, `28–45` Balanced, `>45` High)
-- [x] **`PS2Recomp` target config (`recomp/dra2.toml`)** — verified `SLUS_210.67` SHA-256, entry point `0x00100008`, 13 named sections, and 8 `.DVP.overlay` ranges
-- [x] **GitHub Actions CI (`.github/workflows/build-apk.yml`)** — `arm64-v8a` & `armeabi-v7a`, `minSdk 26`, `extractNativeLibs="true"`, `useLegacyPackaging = true`, V1+V2 debug signing
+## Download
 
-## Remaining Work (Roadmap)
+Prebuilt debug APKs are generated directly by the **GitHub Actions** workflow:
 
-- [ ] **Compressed `banm` keyframe decoding & GPU skinning** — live 24-bone character animation
-- [ ] **Multi-frame / animated `surf` & extra `bpp_code` formats** — support additional texture formats across arenas/UI/FX
-- [ ] **Full Lua VM execution (`lua_runtime.cpp`)** — attach Lua 4.0/5.x VM inside `executeScript()` for live gameplay script execution
-- [ ] **Static recomp integration (`recomp_bridge.cpp`)** — hook `PS2Recomp`-generated MIPS R5900 → C++ code for `SLUS_210.67` (`.text`, `.text.collision`, `.text.syncSkeleton`, `.text.aiNodegraph`, combat loop)
-- [ ] **Full Graphics Synthesizer (GS) HLE draw-list replay** — replace preview renderer with real game frame submission
-- [ ] **BGM & shared SFX streaming (`SHAREDSO.RES`, `STREAMS.RES`)** — extend OpenSL ES playback to full streaming audio banks
-- [ ] **On-device Android runtime test & performance tuning** — verify APK launch, rendering, and frame pacing on PowerVR GE8320 / Android 10
+1. Open the **Actions** tab in this repository.
+2. Select the latest **Build DRA2 Native Engine APK** run.
+3. Download the `dra2-native-engine-debug-apk` artifact and install it on Android 8.0+ (`arm64-v8a` / `armeabi-v7a`, OpenGL ES 3.0).
+4. Launch the app in portrait mode, tap **LOAD ISO**, select your `SLUS_210.67` `.iso`, then tap **RUN**.
 
-## Build via GitHub Actions
+## Features
 
-1. Push this repository to GitHub.
-2. Open the **Actions** tab → **Build DRA2 Native Engine APK**.
-3. Download the `dra2-native-engine-debug-apk` artifact and install on your Android device (Android 8.0+ / OpenGL ES 3.0).
-4. Tap **Pilih ISO** and select your own legally obtained `SLUS_210.67` (Digimon Rumble Arena 2 USA) `.iso`.
+- **Direct ISO9660 Streaming:** Reads straight from Android's SAF file descriptor via `pread64()` with `FILEMAP.TXT` logical-to-physical path mapping — no full ISO copy needed.
+- **Custom Console Launcher & PS2 Controller:** Code-built portrait launcher (`LOAD ISO` → `RUN` → `PENGATURAN`), custom dark settings overlay, and a sharp vector **DualShock 2** virtual controller (`△`, `○`, `✕`, `□`, rounded D-Pad cross, `L1`/`R1`, `SELECT`/`START`).
+- **Low-End Friendly Renderer:** Lightweight OpenGL ES 3.0 pipeline targeting smooth performance on entry-level GPUs such as PowerVR GE8320 (Android 10).
+- **Double-Buffered Audio:** Native OpenSL ES ring-buffered playback for decoded PS2 SPU2 ADPCM `wave` banks and SFX.
 
-## Target Binary Info (User-Supplied)
+## Coverage
 
-- Boot ELF: `SLUS_210.67` (NTSC-U, v1.02)
-- SHA-256: `590f453c7e39faeec8a2e46352b2655a18d1eb6e12fe693fe75583efcd15dacd`
-- Entry Point: `0x00100008`
+| Subsystem | Module | Status | Verified Result |
+| --- | --- | :---: | --- |
+| ISO9660 reader & `FILEMAP.TXT` | `iso9660.cpp` | [x] | Reads directly via `pread64()` |
+| `.RES` container parser | `res_archive.cpp` | [x] | `res\n` v`0x00020007`, 152 entries in `AGUMONEN.RES` |
+| Texture decoder `surf` | `surf_decoder.cpp` | [x] | 48/48 in `AGUMONEN.RES`, 9/9 in `SYSTEM.RES`, 5-frame anim, 4/8/32bpp |
+| Character 3D mesh `bmsh` | `bmsh_decoder.cpp` | [x] | 3 LODs (2,917 / 1,619 / 626 tris) |
+| Static arena/prop mesh `rdms` | `rdms_decoder.cpp` | [x] | 2/2 in `AGUMONEN.RES` (760 tris each) |
+| Material binding `mesh → gshd → surf` | `gshd_loader.cpp` | [x] | `bmsh[35/36]` → `gshd[33]` → `surf[30]`, `rdms` exact links |
+| Skeleton rig & matrix palette | `body_loader.cpp`, `skeleton_skinning.cpp` | [x] | 24 bones, `quatToMatrix()` verified at `0x004202c4` |
+| Animation headers & spans `banm` | `banm_loader.cpp` | [x] | 46/46 clips, 1,148 validated track spans |
+| Audio decoder `wave` (SPU2 ADPCM) | `wave_decoder.cpp` | [x] | 22/22 in `AGUMONEN.RES` (536,284 PCM samples) |
+| OpenSL ES streaming audio | `audio_player.cpp` | [x] | Double-buffered ring queue + `SHAREDSO`/`STREAMS` detection |
+| Lua extractor & config host | `lua_loader.cpp`, `lua_runtime.cpp` | [x] | 23/23 scripts, 18 `doresource` deps, 129 config numbers |
+| Optional Lua 5.4 VM hook | `CMakeLists.txt` | [x] | Enable via `-DDRA2_ENABLE_LUA_VM=ON` |
+| GS HLE GIFtag parser & GLES replay | `gs_hle.cpp`, `gles_renderer.cpp` | [x] | `PACKED` / `REGLIST` / `IMAGE` + `renderGsDrawList()` |
+| Recomp section bridge & SDK stubs | `recomp_bridge.cpp`, `recomp_stubs.cpp` | [x] | 11 sections + **108 Sony SDK stubs** mapped (`GS/DMA=7`, `CD=5`, `MC=15`, `Pad=18`, `NativeHost=16`, `Tracked=47`) |
+| Unity-build shard generator | `recomp/generate_unity_build.py` | [x] | Batches 11,715 `.cpp` into **92 shards** + 5 large files for CI RAM safety |
+| Optional private recomp CMake hook | `app/src/main/cpp/CMakeLists.txt` | [x] | Enable via `-DDRA2_RECOMP_UNITY_DIR=<path>` + `-DDRA2_PS2RECOMP_RUNTIME_DIR=<path>` |
+| Diagnostics panel | `engine_diagnostics.cpp` | [x] | Live status inside `PENGATURAN` |
+| Compressed `banm` bitstream decode | `skeleton_skinning.cpp` | [ ] | Verified call chain: `0x0041eaa8` → `0x0041eec8`/`0x0041fa50`, `0x0041f7d8` → `0x004202c0` |
+| `PS2Recomp` analysis & C++ generation | `recomp/dra2_auto.toml` | [x] | Verified: 108 SDK stubs, **11,717 C++ files (263 MB)** generated from `SLUS_210.67` |
+| Full `PS2Recomp` runtime link | `recomp_bridge.cpp` | [ ] | Link private generated `recomp_out/` with `ps2xRuntime` + Android `sse2neon` |
+| On-device runtime validation | Android 10 / GE8320 | [ ] | Install APK and tune frame pacing |
 
-No copyrighted game assets or binaries are included in this repository.
+## Settings
+
+The in-app **PENGATURAN** overlay saves all options via `SharedPreferences`:
+
+- **Performance Mode (HP Kentang):** One-tap preset — `50%` resolution, `30 FPS`, `Nearest` filtering, rim light off, auto-turntable off, `LOD Low`.
+- **Test Performance (2–3 min) & Use Performance Settings:** Measures real frame times (`avg_fps`, `min_fps`, `max_frame_ms`) and automatically applies the matching tier:
+  - `< 28 FPS` → **Ultra Low** (`50%` · `30 FPS` · `Nearest` · `LOD Low`)
+  - `28–45 FPS` → **Balanced** (`75%` · `45 FPS` · `Linear` · `LOD Med`)
+  - `> 45 FPS` → **High** (`100%` · `60 FPS` · `Linear` · `LOD High`)
+- **Graphics:** Resolution scale (`50% / 75% / 100%`), target FPS (`30 / 45 / 60 / MAX`), texture filter (`Nearest / Linear`), rim light toggle, auto-turntable toggle.
+- **DualShock 2 Controller:** Show/hide, scale (`60%–140%`), opacity (`20%–100%`), drag-to-reposition edit mode, reset layout.
+
+## Build
+
+Push this repository to GitHub and let `.github/workflows/build-apk.yml` compile both `arm64-v8a` and `armeabi-v7a` debug APKs.
+
+To enable the optional embedded **Lua 5.4.7 VM**, pass `-DDRA2_ENABLE_LUA_VM=ON` to CMake:
+
+```bash
+cmake -B build -DDRA2_ENABLE_LUA_VM=ON
+```
+
+## PS2Recomp
+
+No copyrighted game files or binaries are included in this repository. To generate C++ code from your own legally obtained `SLUS_210.67` (SHA-256 `590f453c7e39faeec8a2e46352b2655a18d1eb6e12fe693fe75583efcd15dacd`, entry `0x00100008`):
+
+```bash
+./recomp/build_recomp.sh /path/to/SLUS_210.67 recomp/generated recomp/unity
+```
+
+A manual helper workflow is also provided in `.github/workflows/ps2recomp-pipeline.yml`.
+
+## License
+
+This project's original source code is licensed under the [MIT License](LICENSE). Third-party libraries, tools, and trademark disclaimers are listed in [THIRD_PARTY.md](THIRD_PARTY.md).

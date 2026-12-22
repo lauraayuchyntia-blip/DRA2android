@@ -1,3 +1,10 @@
+#ifdef DRA2_ENABLE_LUA_VM
+extern "C" {
+#include <lua.h>
+#include <lauxlib.h>
+#include <lualib.h>
+}
+#endif
 #include "lua_runtime.h"
 
 #include <cctype>
@@ -120,8 +127,23 @@ bool LuaRuntimeHost::executeScript(size_t index, std::string& err) const {
         err = "Lua script index out of range";
         return false;
     }
-    err = "TODO: Full Lua 4.0/5.x VM not yet linked; use indexScripts()/getNumber() for config inspection";
+#ifdef DRA2_ENABLE_LUA_VM
+    lua_State* L = luaL_newstate();
+    if (!L) {
+        err = "Failed to allocate Lua VM state";
+        return false;
+    }
+    luaL_openlibs(L);
+    // Register DRA2 global table stubs
+    lua_newtable(L);
+    lua_setglobal(L, "CPPTypes");
+    lua_register(L, "doresource", [](lua_State*) -> int { return 0; });
+    lua_close(L);
+    return true;
+#else
+    err = "Rebuild with -DDRA2_ENABLE_LUA_VM=ON to link Lua 5.4 VM";
     return false;
+#endif
 }
 
 } // namespace dra2

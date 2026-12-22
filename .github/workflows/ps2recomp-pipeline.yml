@@ -1,0 +1,29 @@
+name: PS2Recomp Pipeline (Manual)
+
+on:
+  workflow_dispatch:
+    inputs:
+      ps2recomp_repo:
+        description: "PS2Recomp GitHub repository URL"
+        required: true
+        default: "https://github.com/ran-j/PS2Recomp.git"
+
+jobs:
+  prepare-recomp:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build tools
+        run: sudo apt-get update && sudo apt-get install -y cmake ninja-build build-essential git
+      - name: Clone & inspect PS2Recomp
+        run: |
+          git clone --depth 1 "${{ inputs.ps2recomp_repo }}" /tmp/ps2recomp
+          ls -la /tmp/ps2recomp
+      - name: Verify dra2.toml config
+        run: |
+          test -f recomp/dra2.toml
+          cat recomp/dra2.toml
+      - name: Note
+        run: |
+          echo "Provide your own legally obtained SLUS_210.67 locally (never commit copyrighted binaries to a public repo)."
+          echo "Then run: ./recomp/build_recomp.sh /path/to/SLUS_210.67 recomp/generated"

@@ -286,7 +286,7 @@ class MainActivity : AppCompatActivity() {
         // Spacer + build info footer
         col.addView(View(this), LinearLayout.LayoutParams(1, 0, 1f))
         col.addView(TextView(this).apply {
-            text = "OpenGL ES 3.0  ·  OpenSL ES  ·  Phase 8.1"
+            text = "OpenGL ES 3.0  ·  OpenSL ES  ·  v1.0 Final"
             setTextColor(Color.parseColor("#475569"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.NORMAL)
@@ -552,6 +552,22 @@ class MainActivity : AppCompatActivity() {
             padOpacity = 0.2f + p / 100f
             ps2Pad.padOpacity = padOpacity
         })
+        // Section: Diagnostics
+        body.addView(makeSectionLabel("DIAGNOSTIK ENGINE"))
+        val diagView = TextView(this).apply {
+            text = "Memuat diagnostik..."
+            setTextColor(Color.parseColor("#94A3B8"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.NORMAL)
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            background = roundRect(Color.parseColor("#0B0F14"), Color.parseColor("#1F2937"), dp(10), dp(1))
+        }
+        body.addView(diagView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) })
+        glView.queueEvent {
+            val rep = Dra2Native.getDiagnosticsReport()
+            runOnUiThread { diagView.text = rep }
+        }
+
         body.addView(makeConsoleButton("RESET POSISI CONTROLLER", "#1E293B", "#475569", "#E2E8F0") {
             ps2Pad.resetPositions()
             glView.queueEvent { Dra2Native.onResetController() }

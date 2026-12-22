@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "bmsh_decoder.h"
+#include "gs_hle.h"
 #include "gshd_loader.h"
 #include "surf_decoder.h"
 #include "touch_input.h"
@@ -58,6 +59,7 @@ public:
     PerfStats perfStats() const { return perf_; }
 
     void render(const TouchInput& input, bool has_iso);
+    void renderGsDrawList(const GsHleContext& gs);
     size_t textureCount() const { return textures_.size(); }
     uint32_t meshTriangleCount() const { return mesh_tri_count_; }
 
