@@ -38,12 +38,13 @@ private:
     int16_t ring_[2][kChunkSamples]{};
     int ring_idx_ = 0;
 
-    void* engine_obj_ = nullptr;
-    void* engine_itf_ = nullptr;
-    void* mix_obj_ = nullptr;
-    void* player_obj_ = nullptr;
-    void* player_itf_ = nullptr;
-    void* queue_itf_ = nullptr;
+    // OpenSL ES interface handles are `const *const *`; keep as `const void*`.
+    const void* engine_obj_ = nullptr;
+    const void* engine_itf_ = nullptr;
+    const void* mix_obj_ = nullptr;
+    const void* player_obj_ = nullptr;
+    const void* player_itf_ = nullptr;
+    const void* queue_itf_ = nullptr;
 };
 
 } // namespace dra2
