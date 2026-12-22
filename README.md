@@ -7,6 +7,8 @@ Native Android NDK + OpenGL ES 3.0 engine port foundation for **Digimon Rumble A
 - [x] **ISO9660 runtime reader (`iso9660.cpp`)** — reads directly from Android SAF file descriptor via `pread64()` without copying the ISO to internal storage, plus `FILEMAP.TXT` logical-to-physical mapping
 - [x] **`.RES` archive parser (`res_archive.cpp`)** — verified `res\n` v`0x00020007` header, type tags, 20-byte entry table, and `strg` string table
 - [x] **Texture decoder `surf` (`surf_decoder.cpp`)** — verified 48/48 8bpp paletted PS2 textures in `CHARACTE/AGUMONEN.RES` with CSM1 CLUT unswizzling & PS2 alpha scaling (`0x80 -> 0xFF`)
+- [x] **Static mesh decoder `rdms` (`rdms_decoder.cpp`)** — decodes stage/arena/prop VIF UNPACK triplets (`0x6e` V4-8 ADC, `0x69` V3-16 Z-up→Y-up, `0x65` V2-16 UV); verified 2/2 in `AGUMONEN.RES` (760 tris each)
+- [x] **Audio decoder `wave` (`wave_decoder.cpp`)** — decodes PS2 SPU2 VAG/ADPCM (`0x20`-byte header + 16-byte blocks) to 16-bit PCM; verified 22/22 in `AGUMONEN.RES` (536,284 samples)
 - [x] **3D mesh decoder `bmsh` (`bmsh_decoder.cpp`)** — decodes PS2 VIF DMA streams (`0x6c018000` GIFtag, `V3-8` bone refs, `V4-8` ADC restart byte, `V3-16` positions Z-up → Y-up, `V2-16` UVs `/4096.0f`); verified all 3 LODs in `AGUMONEN.RES` (2,917 / 1,619 / 626 triangles)
 - [x] **Skeleton rig loader `body` (`body_loader.cpp`)** — verified 24 bones (1 root, stride `0xA0`) in `AGUMONEN.RES`
 - [x] **Animation header loader `banm` (`banm_loader.cpp`)** — verified 46/46 clip headers & track offset arrays (from `0x14`) in `AGUMONEN.RES`
@@ -21,13 +23,12 @@ Native Android NDK + OpenGL ES 3.0 engine port foundation for **Digimon Rumble A
 ## Remaining Work (Roadmap)
 
 - [ ] **Per-batch texture & `gshd` binding** — map each `bmsh` draw batch to its exact `surf` texture (instead of binding `surf[0]`)
-- [ ] **Static mesh decoder `rdms`** — decode stage/arena and prop meshes
 - [ ] **Compressed `banm` keyframe decoding & GPU skinning** — live 24-bone character animation
 - [ ] **Multi-frame / animated `surf` & extra `bpp_code` formats** — support additional texture formats across arenas/UI/FX
 - [ ] **Embedded Lua VM** — run `LUA.RES` scripts live with C++↔Lua bindings (`CPPTypes`, `doresource`)
 - [ ] **Static recomp integration (`recomp_bridge.cpp`)** — hook `PS2Recomp`-generated MIPS R5900 → C++ code for `SLUS_210.67` (`.text`, `.text.collision`, `.text.syncSkeleton`, `.text.aiNodegraph`, combat loop)
 - [ ] **Full Graphics Synthesizer (GS) HLE draw-list replay** — replace preview renderer with real game frame submission
-- [ ] **Audio decoder (`wave`, `SHAREDSO.RES`, `STREAMS.RES`)** — ADPCM playback via Oboe/OpenSL ES
+- [ ] **Live audio playback (`SHAREDSO.RES`, `STREAMS.RES`)** — stream decoded `wave` PCM via Oboe/OpenSL ES
 - [ ] **On-device Android runtime test & performance tuning** — verify APK launch, rendering, and frame pacing on PowerVR GE8320 / Android 10
 
 ## Build via GitHub Actions

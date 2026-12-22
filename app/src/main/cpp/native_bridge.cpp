@@ -11,10 +11,12 @@
 #include "gles_renderer.h"
 #include "iso9660.h"
 #include "lua_loader.h"
+#include "rdms_decoder.h"
 #include "recomp_bridge.h"
 #include "res_archive.h"
 #include "surf_decoder.h"
 #include "touch_input.h"
+#include "wave_decoder.h"
 
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, "DRA2_NATIVE", __VA_ARGS__)
 
@@ -26,7 +28,7 @@ dra2::TouchInput g_input;
 std::vector<std::string> g_res_files;
 int g_res_index = 0;
 int g_bmsh_index = 0;
-std::string g_status = "Phase 3 · OpenGL ES 3.0 3D · Pilih file ISO SLUS_210.67";
+std::string g_status = "Phase 5 · OpenGL ES 3.0 · Pilih file ISO SLUS_210.67";
 
 std::string loadCurrentArchiveAndAssets() {
     if (!g_iso.isOpen() || g_res_files.empty()) {
@@ -75,8 +77,26 @@ std::string loadCurrentArchiveAndAssets() {
             g_renderer.setMode(dra2::RenderMode::TextureGrid);
         }
     } else {
-        g_renderer.clearMesh();
-        g_renderer.setMode(dra2::RenderMode::TextureGrid);
+        // Fallback to static rdms mesh (stage/arena/prop archives)
+        auto rdms_indices = archive.findEntriesByTag("rdms");
+        if (!rdms_indices.empty()) {
+            size_t sel = static_cast<size_t>(g_bmsh_index % static_cast<int>(rdms_indices.size()));
+            uint32_t sz = 0;
+            const uint8_t* ptr = archive.entryData(rdms_indices[sel], sz);
+            dra2::DecodedMesh mesh;
+            std::string err;
+            if (dra2::decodeRdmsMesh(ptr, sz, mesh, err)) {
+                g_renderer.uploadMesh(mesh);
+                tris = mesh.triangle_count;
+                g_renderer.setMode(dra2::RenderMode::Mesh3D);
+            } else {
+                g_renderer.clearMesh();
+                g_renderer.setMode(dra2::RenderMode::TextureGrid);
+            }
+        } else {
+            g_renderer.clearMesh();
+            g_renderer.setMode(dra2::RenderMode::TextureGrid);
+        }
     }
 
     // Decode body skeleton (if present)
@@ -108,6 +128,20 @@ std::string loadCurrentArchiveAndAssets() {
     // Extract plaintext Lua scripts (if LUA.RES)
     auto lua_scripts = dra2::extractLuaScripts(archive);
 
+    // Verify rdms static meshes & wave SPU2 ADPCM audio entries
+    auto rdms_all = archive.findEntriesByTag("rdms");
+    auto wave_all = archive.findEntriesByTag("wave");
+    size_t waves_ok = 0;
+    for (size_t idx : wave_all) {
+        uint32_t sz = 0;
+        const uint8_t* ptr = archive.entryData(idx, sz);
+        dra2::DecodedWave w;
+        std::string err;
+        if (dra2::decodeWaveAdpcm(ptr, sz, w, err)) {
+            ++waves_ok;
+        }
+    }
+
     std::ostringstream os;
     os << "[" << (g_res_index + 1) << "/" << g_res_files.size() << "] "
        << path << " · tex=" << decoded_tex.size() << "/" << surf_indices.size()
@@ -115,6 +149,8 @@ std::string loadCurrentArchiveAndAssets() {
     if (bones > 0) os << " · bones=" << bones;
     if (!banm_indices.empty()) os << " · anim=" << anims_ok << "/" << banm_indices.size();
     if (!lua_scripts.empty()) os << " · lua=" << lua_scripts.size();
+    if (!rdms_all.empty()) os << " · rdms=" << rdms_all.size();
+    if (!wave_all.empty()) os << " · wav=" << waves_ok << "/" << wave_all.size();
     return os.str();
 }
 } // namespace

@@ -9,10 +9,12 @@ add_library(dra2_native SHARED
     res_archive.cpp
     surf_decoder.cpp
     bmsh_decoder.cpp
+    rdms_decoder.cpp
     body_loader.cpp
     banm_loader.cpp
     gshd_loader.cpp
     lua_loader.cpp
+    wave_decoder.cpp
     touch_input.cpp
     gles_renderer.cpp
     recomp_bridge.cpp

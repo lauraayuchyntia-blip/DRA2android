@@ -191,7 +191,7 @@ class MainActivity : AppCompatActivity() {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
             setPadding(dp(8), 0, 0, 0)
             maxLines = 2
-            text = "Phase 4.2 · OpenGL ES 3.0 · Pilih file ISO SLUS_210.67"
+            text = "Phase 5 · OpenGL ES 3.0 · Pilih file ISO SLUS_210.67"
         }
 
         listOf(btnOpen, btnPrev, btnNext, btnMode, btnLod, btnSettings).forEach { b ->
