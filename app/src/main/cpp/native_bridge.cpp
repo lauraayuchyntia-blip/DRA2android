@@ -11,6 +11,7 @@
 #include "body_loader.h"
 #include "engine_diagnostics.h"
 #include "gles_renderer.h"
+#include "gshd_loader.h"
 #include "iso9660.h"
 #include "lua_loader.h"
 #include "lua_runtime.h"
@@ -73,7 +74,7 @@ std::string loadCurrentArchiveAndAssets() {
         const uint8_t* gptr = archive.entryData(bound_gshd, gsz);
         dra2::DecodedGshd gshd;
         std::string gerr;
-        if (dra2::decodeGshd(gptr, gsz, gshd, gerr)) {
+        if (dra2::decodeGshdMaterial(gptr, gsz, gshd, gerr)) {
             g_renderer.setMaterialTint(gshd);
         }
     }
