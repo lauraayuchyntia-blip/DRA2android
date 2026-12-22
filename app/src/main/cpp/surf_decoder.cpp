@@ -31,7 +31,7 @@ inline uint8_t ps2AlphaToRgba8(uint8_t a) {
 }
 } // namespace
 
-bool decodeSurfTexture(const uint8_t* data, uint32_t size, DecodedSurface& out, std::string& error) {
+bool decodeSurfFrame(const uint8_t* data, uint32_t size, uint32_t frame_index, DecodedSurface& out, std::string& error) {
     out = {};
     if (!data || size < 0x20) {
         error = "surf block too small";
@@ -59,6 +59,28 @@ bool decodeSurfTexture(const uint8_t* data, uint32_t size, DecodedSurface& out, 
     size_t mip0_off = 0x14u + static_cast<size_t>(rel_mip0);
 
     size_t pixel_count = static_cast<size_t>(width) * static_cast<size_t>(height);
+
+    // Advance mip0_off by verified mip-chain stride when decoding frame_index > 0
+    if (frame_count > 1u && frame_index > 0u) {
+        size_t frame_stride = 0;
+        uint32_t mw = width, mh = height;
+        uint32_t mips = mip_levels > 0u ? mip_levels : 1u;
+        for (uint32_t m = 0; m < mips && mw > 0u && mh > 0u; ++m) {
+            frame_stride += static_cast<size_t>(mw) * static_cast<size_t>(mh);
+            mw >>= 1;
+            mh >>= 1;
+        }
+        uint32_t use_idx = frame_index % frame_count;
+        size_t cand = mip0_off + static_cast<size_t>(use_idx) * frame_stride;
+        if (cand + pixel_count <= size) {
+            mip0_off = cand;
+        } else {
+            size_t alt = mip0_off + static_cast<size_t>(use_idx) * pixel_count;
+            if (alt + pixel_count <= size) {
+                mip0_off = alt;
+            }
+        }
+    }
 
     if (bpp_code == 0x07) {
         // 8-bit paletted surface (verified in AGUMONEN.RES 32x32, 64x64, 128x128)
@@ -88,6 +110,11 @@ bool decodeSurfTexture(const uint8_t* data, uint32_t size, DecodedSurface& out, 
 
     error = "Unsupported surf bpp_code (TODO: add 4bpp/32bpp formats when observed in other .RES)";
     return false;
+}
+
+
+bool decodeSurfTexture(const uint8_t* data, uint32_t size, DecodedSurface& out, std::string& error) {
+    return decodeSurfFrame(data, size, 0u, out, error);
 }
 
 } // namespace dra2

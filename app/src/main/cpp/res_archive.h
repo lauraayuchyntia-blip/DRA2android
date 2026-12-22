@@ -32,6 +32,7 @@ public:
 
     std::vector<size_t> findEntriesByTag(const char* fourcc) const;
     const uint8_t* entryData(size_t index, uint32_t& out_size) const;
+    size_t resolveSelfRelTarget(size_t entry_index, uint32_t field_offset, const char* expected_fourcc = nullptr) const;
 
 private:
     bool valid_ = false;

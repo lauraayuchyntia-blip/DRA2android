@@ -5,12 +5,14 @@
 #include <string>
 #include <vector>
 
+#include "audio_player.h"
 #include "banm_loader.h"
 #include "bmsh_decoder.h"
 #include "body_loader.h"
 #include "gles_renderer.h"
 #include "iso9660.h"
 #include "lua_loader.h"
+#include "lua_runtime.h"
 #include "rdms_decoder.h"
 #include "recomp_bridge.h"
 #include "res_archive.h"
@@ -25,10 +27,14 @@ std::mutex g_mutex;
 dra2::Iso9660Reader g_iso;
 dra2::GlesRenderer g_renderer;
 dra2::TouchInput g_input;
+dra2::AudioPlayer g_audio;
+dra2::LuaRuntimeHost g_lua_host;
+std::vector<uint8_t> g_active_res_raw;
+int g_wave_index = 0;
 std::vector<std::string> g_res_files;
 int g_res_index = 0;
 int g_bmsh_index = 0;
-std::string g_status = "Phase 5 · OpenGL ES 3.0 · Pilih file ISO SLUS_210.67";
+std::string g_status = "Phase 8 · OpenGL ES 3.0 · OpenSL ES · Lua Host · Pilih file ISO SLUS_210.67";
 
 std::string loadCurrentArchiveAndAssets() {
     if (!g_iso.isOpen() || g_res_files.empty()) {
@@ -45,10 +51,43 @@ std::string loadCurrentArchiveAndAssets() {
         return path + " error: " + archive.lastError();
     }
 
-    // Decode up to 12 surf textures
+    // Resolve exact mesh -> gshd -> surf material link first (verified self-relative int32 pointers)
+    auto bmsh_preview = archive.findEntriesByTag("bmsh");
+    auto rdms_preview = archive.findEntriesByTag("rdms");
+    size_t bound_gshd = static_cast<size_t>(-1);
+    size_t bound_surf = static_cast<size_t>(-1);
+    if (!bmsh_preview.empty()) {
+        size_t sel = bmsh_preview[static_cast<size_t>(g_bmsh_index % static_cast<int>(bmsh_preview.size()))];
+        bound_gshd = archive.resolveSelfRelTarget(sel, 0x30u, "gshd");
+    } else if (!rdms_preview.empty()) {
+        size_t sel = rdms_preview[static_cast<size_t>(g_bmsh_index % static_cast<int>(rdms_preview.size()))];
+        bound_gshd = archive.resolveSelfRelTarget(sel, 0x04u, "gshd");
+    }
+    if (bound_gshd != static_cast<size_t>(-1)) {
+        bound_surf = archive.resolveSelfRelTarget(bound_gshd, 0x60u, "surf");
+        uint32_t gsz = 0;
+        const uint8_t* gptr = archive.entryData(bound_gshd, gsz);
+        dra2::DecodedGshd gshd;
+        std::string gerr;
+        if (dra2::decodeGshd(gptr, gsz, gshd, gerr)) {
+            g_renderer.setMaterialTint(gshd);
+        }
+    }
+
+    // Decode up to 12 surf textures, putting the material-bound surf at slot 0
     auto surf_indices = archive.findEntriesByTag("surf");
     std::vector<dra2::DecodedSurface> decoded_tex;
+    if (bound_surf != static_cast<size_t>(-1)) {
+        uint32_t sz = 0;
+        const uint8_t* ptr = archive.entryData(bound_surf, sz);
+        dra2::DecodedSurface s;
+        std::string err;
+        if (dra2::decodeSurfTexture(ptr, sz, s, err)) {
+            decoded_tex.push_back(std::move(s));
+        }
+    }
     for (size_t i = 0; i < surf_indices.size() && decoded_tex.size() < 12; ++i) {
+        if (surf_indices[i] == bound_surf) continue;
         uint32_t sz = 0;
         const uint8_t* ptr = archive.entryData(surf_indices[i], sz);
         dra2::DecodedSurface s;
@@ -127,6 +166,9 @@ std::string loadCurrentArchiveAndAssets() {
 
     // Extract plaintext Lua scripts (if LUA.RES)
     auto lua_scripts = dra2::extractLuaScripts(archive);
+    if (!lua_scripts.empty()) {
+        g_lua_host.indexScripts(lua_scripts);
+    }
 
     // Verify rdms static meshes & wave SPU2 ADPCM audio entries
     auto rdms_all = archive.findEntriesByTag("rdms");
@@ -148,7 +190,7 @@ std::string loadCurrentArchiveAndAssets() {
        << " · tris=" << tris;
     if (bones > 0) os << " · bones=" << bones;
     if (!banm_indices.empty()) os << " · anim=" << anims_ok << "/" << banm_indices.size();
-    if (!lua_scripts.empty()) os << " · lua=" << lua_scripts.size();
+    if (!lua_scripts.empty()) os << " · lua=" << lua_scripts.size() << " (deps=" << g_lua_host.totalDependencies() << ",cfg=" << g_lua_host.numberCount() << ")";
     if (!rdms_all.empty()) os << " · rdms=" << rdms_all.size();
     if (!wave_all.empty()) os << " · wav=" << waves_ok << "/" << wave_all.size();
     return os.str();
@@ -192,6 +234,7 @@ Java_com_dra2_nativeport_Dra2Native_onOpenIsoFd(JNIEnv* env, jobject, jint fd) {
     g_res_files = g_iso.listResFiles();
     g_res_index = 0;
     g_bmsh_index = 0;
+    g_wave_index = 0;
 
     for (size_t i = 0; i < g_res_files.size(); ++i) {
         if (g_res_files[i] == "CHARACTE/AGUMONEN.RES") {
@@ -216,6 +259,7 @@ Java_com_dra2_nativeport_Dra2Native_onCycleArchive(JNIEnv* env, jobject, jint de
     int n = static_cast<int>(g_res_files.size());
     g_res_index = ((g_res_index + delta) % n + n) % n;
     g_bmsh_index = 0;
+    g_wave_index = 0;
     g_status = loadCurrentArchiveAndAssets();
     return env->NewStringUTF(g_status.c_str());
 }
@@ -331,6 +375,48 @@ Java_com_dra2_nativeport_Dra2Native_onGetPerfStats(JNIEnv* env, jobject) {
         env->SetFloatArrayRegion(arr, 0, 5, vals);
     }
     return arr;
+}
+
+
+JNIEXPORT jstring JNICALL
+Java_com_dra2_nativeport_Dra2Native_onPlayNextSfx(JNIEnv* env, jobject) {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    if (!g_iso.isOpen() || g_res_files.empty()) {
+        g_status = "Pilih ISO terlebih dahulu";
+        return env->NewStringUTF(g_status.c_str());
+    }
+    const std::string& path = g_res_files[static_cast<size_t>(g_res_index)];
+    std::vector<uint8_t> raw;
+    if (!g_iso.readFile(path, raw)) {
+        g_status = "Gagal baca " + path;
+        return env->NewStringUTF(g_status.c_str());
+    }
+    dra2::ResArchive archive;
+    if (!archive.parse(std::move(raw))) {
+        g_status = path + " error: " + archive.lastError();
+        return env->NewStringUTF(g_status.c_str());
+    }
+    auto waves = archive.findEntriesByTag("wave");
+    if (waves.empty()) {
+        g_status = "Tidak ada audio wave di " + path;
+        return env->NewStringUTF(g_status.c_str());
+    }
+    int idx_sel = g_wave_index % static_cast<int>(waves.size());
+    ++g_wave_index;
+    uint32_t sz = 0;
+    const uint8_t* ptr = archive.entryData(waves[static_cast<size_t>(idx_sel)], sz);
+    dra2::DecodedWave w;
+    std::string err;
+    if (!dra2::decodeWaveAdpcm(ptr, sz, w, err)) {
+        g_status = "Wave decode fail: " + err;
+        return env->NewStringUTF(g_status.c_str());
+    }
+    bool ok = g_audio.playPcm16Mono(w.pcm, w.sample_rate);
+    std::ostringstream os;
+    os << (ok ? "Play SFX " : "Audio init fail ") << (idx_sel + 1) << "/" << waves.size()
+       << " · " << w.sample_rate << " Hz · " << w.pcm.size() << " smp";
+    g_status = os.str();
+    return env->NewStringUTF(g_status.c_str());
 }
 
 } // extern "C"

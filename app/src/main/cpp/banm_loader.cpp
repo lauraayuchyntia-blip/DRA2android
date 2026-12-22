@@ -53,6 +53,16 @@ bool decodeBanmHeader(const uint8_t* data, uint32_t size, BanmClipInfo& out, std
             }
         }
     }
+    // Build validated byte spans [offset, next_offset) for each bone track
+    out.track_spans.clear();
+    out.track_spans.reserve(out.track_offsets.size());
+    for (size_t i = 0; i < out.track_offsets.size(); ++i) {
+        uint32_t start = out.track_offsets[i];
+        uint32_t end = (i + 1u < out.track_offsets.size()) ? out.track_offsets[i + 1u] : size;
+        if (start < size && end >= start && end <= size) {
+            out.track_spans.push_back(BanmTrackSpan{start, end - start});
+        }
+    }
     return true;
 }
 

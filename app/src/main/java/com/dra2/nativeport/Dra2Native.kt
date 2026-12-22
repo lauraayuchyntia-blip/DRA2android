@@ -13,6 +13,7 @@ object Dra2Native {
     external fun onCycleArchive(delta: Int): String
     external fun onToggleMode(): String
     external fun onCycleLod(): String
+    external fun onPlayNextSfx(): String
     external fun getStatusText(): String
 
     external fun onApplySettings(

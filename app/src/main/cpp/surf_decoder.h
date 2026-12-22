@@ -16,5 +16,7 @@ struct DecodedSurface {
 
 // Decodes PS2 "surf" resources found in DRA2 .RES archives (8bpp CLUT with CSM1 unswizzle).
 bool decodeSurfTexture(const uint8_t* data, uint32_t size, DecodedSurface& out, std::string& error);
+// Decodes a specific frame index (0..frame_count-1) of a multi-frame PS2 "surf" resource.
+bool decodeSurfFrame(const uint8_t* data, uint32_t size, uint32_t frame_index, DecodedSurface& out, std::string& error);
 
 } // namespace dra2

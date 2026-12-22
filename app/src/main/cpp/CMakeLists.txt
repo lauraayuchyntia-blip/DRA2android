@@ -14,7 +14,9 @@ add_library(dra2_native SHARED
     banm_loader.cpp
     gshd_loader.cpp
     lua_loader.cpp
+    lua_runtime.cpp
     wave_decoder.cpp
+    audio_player.cpp
     touch_input.cpp
     gles_renderer.cpp
     recomp_bridge.cpp
@@ -27,5 +29,6 @@ target_link_libraries(dra2_native
     GLESv3
     EGL
     android
+    OpenSLES
     log
 )

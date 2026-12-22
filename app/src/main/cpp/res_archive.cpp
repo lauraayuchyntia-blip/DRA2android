@@ -1,6 +1,7 @@
 #include "res_archive.h"
 
 #include <cstring>
+#include <limits>
 
 namespace dra2 {
 
@@ -120,6 +121,29 @@ const uint8_t* ResArchive::entryData(size_t index, uint32_t& out_size) const {
     if (abs_off + e.size > buffer_.size()) return nullptr;
     out_size = e.size;
     return buffer_.data() + abs_off;
+}
+
+
+size_t ResArchive::resolveSelfRelTarget(size_t entry_index, uint32_t field_offset, const char* expected_fourcc) const {
+    if (!valid_ || entry_index >= entries_.size()) return std::numeric_limits<size_t>::max();
+    const auto& src = entries_[entry_index];
+    if (field_offset + 4u > src.size) return std::numeric_limits<size_t>::max();
+    uint32_t sz = 0;
+    const uint8_t* ptr = entryData(entry_index, sz);
+    if (!ptr || field_offset + 4u > sz) return std::numeric_limits<size_t>::max();
+    int32_t rel = 0;
+    std::memcpy(&rel, ptr + field_offset, 4);
+    int64_t target_rel = static_cast<int64_t>(src.rel_offset) + static_cast<int64_t>(field_offset) + static_cast<int64_t>(rel);
+    if (target_rel < 0) return std::numeric_limits<size_t>::max();
+    uint32_t target_u = static_cast<uint32_t>(target_rel);
+    for (size_t i = 0; i < entries_.size(); ++i) {
+        if (entries_[i].rel_offset == target_u) {
+            if (!expected_fourcc || std::strncmp(entries_[i].fourcc, expected_fourcc, 4) == 0) {
+                return i;
+            }
+        }
+    }
+    return std::numeric_limits<size_t>::max();
 }
 
 } // namespace dra2
