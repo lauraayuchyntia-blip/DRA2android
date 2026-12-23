@@ -53,41 +53,57 @@ void main() {
 }
 )";
 
+// Original MIT PS2-style per-vertex Gouraud shader (VU1 lighting -> GS 0x80 modulate).
+// Moves lighting out of the fragment shader for authentic PS2 shading & fast GE8320 perf.
 const char* kMeshVS = R"(#version 300 es
 layout(location = 0) in vec3 aPos;
 layout(location = 1) in vec3 aNormal;
 layout(location = 2) in vec2 aUv;
 uniform mat4 uMvp;
-out vec3 vNormal;
+uniform float uRimStrength;
+uniform vec4 uTint;
+out vec3 vGouraud;
 out vec2 vUv;
 void main() {
     gl_Position = uMvp * vec4(aPos, 1.0);
-    vNormal = aNormal;
+    vec3 n = normalize(aNormal);
+
+    // PS2 VU1 directional + ambient lighting (neutral 0x80/255 ≈ 0.502 scale).
+    vec3 keyDir  = normalize(vec3(0.35, 0.72, 0.60));
+    vec3 fillDir = normalize(vec3(-0.55, 0.25, -0.45));
+    float dKey  = max(dot(n, keyDir), 0.0);
+    float dFill = max(dot(n, fillDir), 0.0);
+
+    vec3 ambient  = vec3(0.30, 0.31, 0.34);
+    vec3 keyCol   = vec3(0.28, 0.27, 0.25) * dKey;
+    vec3 fillCol  = vec3(0.10, 0.11, 0.14) * dFill;
+    float rim = uRimStrength > 0.0 ? pow(1.0 - clamp(abs(n.z), 0.0, 1.0), 3.0) * (uRimStrength * 0.45) : 0.0;
+
+    vec3 tint = (dot(uTint.rgb, vec3(0.333)) < 0.15) ? vec3(1.0) : clamp(uTint.rgb, 0.55, 1.25);
+    // Range ~[0.30 .. 0.75+] -> after GS 2x modulate in FS becomes [0.60 .. 1.50] clamped to 1.0.
+    vGouraud = clamp((ambient + keyCol + fillCol + vec3(rim)) * tint, 0.0, 1.0);
     vUv = aUv;
 }
 )";
 
 const char* kMeshFS = R"(#version 300 es
 precision mediump float;
-in vec3 vNormal;
+in vec3 vGouraud;
 in vec2 vUv;
 uniform int uUseTex;
-uniform float uRimStrength;
-uniform vec4 uTint;
 uniform sampler2D uTex;
 out vec4 fragColor;
 void main() {
-    vec3 n = normalize(vNormal);
-    vec3 l = normalize(vec3(0.45, 0.75, 0.55));
-    float diff = max(abs(dot(n, l)), 0.0);
-    float rim = uRimStrength > 0.0 ? pow(1.0 - max(abs(n.z), 0.0), 2.5) * uRimStrength : 0.0;
-    float light = 0.28 + 0.72 * diff + rim;
-    vec3 baseCol = vec3(0.86, 0.62, 0.24) * uTint.rgb;
+    vec4 base = vec4(0.88, 0.88, 0.90, 1.0);
     if (uUseTex != 0) {
         vec4 tc = texture(uTex, vUv);
-        baseCol = mix(baseCol, tc.rgb * uTint.rgb, 0.78);
+        // PS2 GS alpha-test cutout for hair/mane/eye edges.
+        if (tc.a < 0.08) discard;
+        base = tc;
     }
-    fragColor = vec4(baseCol * light, 1.0);
+    // Authentic PS2 GS MODULATE: 0x80 (0.5) vertex color = 1.0x neutral, >0.5 overbrights up to 2.0x.
+    vec3 outRgb = clamp(base.rgb * vGouraud * 2.0, 0.0, 1.0);
+    fragColor = vec4(outRgb, base.a);
 }
 )";
 
@@ -100,9 +116,7 @@ const float kQuadVerts[12] = {
     -1.0f,  1.0f,
 };
 
-struct Mat4 {
-    float m[16]{};
-};
+using Mat4 = GlesRenderer::Mat4;
 
 Mat4 matMul(const Mat4& a, const Mat4& b) {
     Mat4 r;
@@ -142,6 +156,32 @@ Mat4 matRotateY(float rad) {
     r.m[0] = c;  r.m[8] = s;
     r.m[5] = 1.0f;
     r.m[2] = -s; r.m[10] = c;
+    r.m[15] = 1.0f;
+    return r;
+}
+
+Mat4 matScale(float sx, float sy, float sz) {
+    Mat4 r;
+    r.m[0] = sx; r.m[5] = sy; r.m[10] = sz; r.m[15] = 1.0f;
+    return r;
+}
+
+Mat4 matRotateX(float rad) {
+    Mat4 r;
+    float c = std::cos(rad), s = std::sin(rad);
+    r.m[0] = 1.0f;
+    r.m[5] = c; r.m[9] = -s;
+    r.m[6] = s; r.m[10] = c;
+    r.m[15] = 1.0f;
+    return r;
+}
+
+Mat4 matRotateZ(float rad) {
+    Mat4 r;
+    float c = std::cos(rad), s = std::sin(rad);
+    r.m[0] = c; r.m[4] = -s;
+    r.m[1] = s; r.m[5] = c;
+    r.m[10] = 1.0f;
     r.m[15] = 1.0f;
     return r;
 }
@@ -233,8 +273,14 @@ void GlesRenderer::resize(int width, int height) {
 }
 
 void GlesRenderer::setMaterialTint(const DecodedGshd& gshd) {
-    for (int i = 0; i < 4; ++i) {
-        mat_tint_[i] = gshd.rgba0[i];
+    float lum = (gshd.rgba0[0] + gshd.rgba0[1] + gshd.rgba0[2]) / 3.0f;
+    if (lum < 0.15f) {
+        mat_tint_[0] = mat_tint_[1] = mat_tint_[2] = mat_tint_[3] = 1.0f;
+    } else {
+        for (int i = 0; i < 3; ++i) {
+            mat_tint_[i] = std::clamp(gshd.rgba0[i], 0.55f, 1.25f);
+        }
+        mat_tint_[3] = 1.0f;
     }
 }
 
@@ -409,11 +455,13 @@ void GlesRenderer::drawMesh3D() {
     Mat4 mvp = matMul(proj, matMul(view, matMul(rot, center)));
 
     glEnable(GL_DEPTH_TEST);
-    glDisable(GL_BLEND);
+    glDisable(GL_CULL_FACE);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     glUseProgram(mesh_prog_);
     glUniformMatrix4fv(mesh_u_mvp_, 1, GL_FALSE, mvp.m);
     glUniform4f(mesh_u_tint_, mat_tint_[0], mat_tint_[1], mat_tint_[2], mat_tint_[3]);
-    glUniform1f(mesh_u_rim_, rim_light_ ? 0.25f : 0.0f);
+    glUniform1f(mesh_u_rim_, rim_light_ ? 0.18f : 0.0f);
     if (!textures_.empty()) {
         glActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_2D, textures_[0].id);
@@ -520,6 +568,155 @@ void GlesRenderer::renderGsDrawList(const GsHleContext& gs) {
                       a);
     }
     glBindVertexArray(0);
+}
+
+
+void GlesRenderer::drawFighterModel(
+    const FighterState& f, const Mat4& vp, float base_scale,
+    float tint_r, float tint_g, float tint_b
+) {
+    if (!mesh_vao_ || mesh_vert_count_ == 0) return;
+
+    float bob = 0.0f;
+    float pitch = 0.0f;
+    float roll = 0.0f;
+    float sx = base_scale, sy = base_scale, sz = base_scale;
+
+    if (f.action == FighterAction::Run) {
+        bob = std::fabs(std::sin(f.anim_time * 12.0f)) * 4.5f;
+        pitch = 0.14f;
+    } else if (f.action == FighterAction::AttackLight || f.action == FighterAction::AttackHeavy) {
+        pitch = 0.28f;
+        sz *= 1.12f;
+    } else if (f.action == FighterAction::AttackSpecial) {
+        pitch = 0.18f;
+        float pulse = 1.08f + 0.06f * std::sin(f.anim_time * 24.0f);
+        sx *= pulse; sy *= pulse; sz *= pulse;
+    } else if (f.action == FighterAction::Hurt) {
+        pitch = -0.26f;
+    } else if (f.action == FighterAction::KO) {
+        roll = 1.48f;
+        bob = -8.0f;
+    } else if (f.action == FighterAction::Block) {
+        sy *= 0.90f;
+        sx *= 1.08f;
+    } else {
+        bob = std::sin(f.anim_time * 3.0f) * 1.4f;
+    }
+
+    float flash = f.hit_flash;
+    float r = std::min(1.25f, tint_r + flash * 0.65f);
+    float g = std::min(1.25f, tint_g + flash * 0.65f);
+    float b = std::min(1.25f, tint_b + flash * 0.65f);
+
+    Mat4 t = matTranslate(f.x, f.y + 18.0f + bob, f.z);
+    Mat4 ry = matRotateY(f.yaw);
+    Mat4 rx = matRotateX(pitch);
+    Mat4 rz = matRotateZ(roll);
+    Mat4 sc = matScale(sx, sy, sz);
+    Mat4 center = matTranslate(-mesh_cx_, -mesh_cy_, -mesh_cz_);
+    Mat4 model = matMul(t, matMul(ry, matMul(rx, matMul(rz, matMul(sc, center)))));
+    Mat4 mvp = matMul(vp, model);
+
+    glUniformMatrix4fv(mesh_u_mvp_, 1, GL_FALSE, mvp.m);
+    glUniform4f(mesh_u_tint_, r, g, b, 1.0f);
+    glUniform1f(mesh_u_rim_, (f.action == FighterAction::AttackSpecial || f.action == FighterAction::Block) ? 0.45f : (rim_light_ ? 0.18f : 0.0f));
+    glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(mesh_vert_count_));
+}
+
+void GlesRenderer::drawArenaHud(const GameWorld& world) {
+    glDisable(GL_DEPTH_TEST);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glBindVertexArray(quad_vao_);
+
+    auto drawBar = [&](float left, float cy, float full_w, float hh, float ratio,
+                       float r, float g, float b) {
+        float clamped = std::clamp(ratio, 0.0f, 1.0f);
+        float hw = full_w * 0.5f;
+        drawColorQuad(left + hw, cy, hw + 0.004f, hh + 0.007f, 0.04f, 0.06f, 0.09f, 0.85f);
+        if (clamped > 0.005f) {
+            float fw = full_w * clamped;
+            drawColorQuad(left + fw * 0.5f, cy, fw * 0.5f, hh, r, g, b, 0.96f);
+        }
+    };
+
+    const auto& p1 = world.p1();
+    const auto& p2 = world.p2();
+    float p1r = p1.hp / p1.max_hp;
+    float p2r = p2.hp / p2.max_hp;
+
+    // P1 HP & Digi-Energy (top-left)
+    drawBar(0.05f, 0.055f, 0.34f, 0.018f, p1r,
+            p1r < 0.3f ? 0.95f : (p1r < 0.6f ? 0.96f : 0.18f),
+            p1r < 0.3f ? 0.22f : (p1r < 0.6f ? 0.78f : 0.88f),
+            0.22f);
+    drawBar(0.05f, 0.088f, 0.24f, 0.008f, p1.energy / p1.max_energy, 0.18f, 0.82f, 1.0f);
+
+    // Match timer progress bar (top-center)
+    drawBar(0.43f, 0.055f, 0.14f, 0.012f, world.roundTimer() / 99.0f, 0.98f, 0.85f, 0.25f);
+
+    // P2 HP & Digi-Energy (top-right)
+    drawBar(0.61f, 0.055f, 0.34f, 0.018f, p2r,
+            0.94f, p2r < 0.35f ? 0.18f : 0.40f, 0.26f);
+    drawBar(0.71f, 0.088f, 0.24f, 0.008f, p2.energy / p2.max_energy, 0.45f, 0.68f, 1.0f);
+
+    // Win/KO banner strip (tap START to rematch)
+    if (world.phase() == MatchPhase::P1Win) {
+        drawColorQuad(0.50f, 0.42f, 0.26f, 0.055f, 0.10f, 0.78f, 0.36f, 0.72f);
+    } else if (world.phase() == MatchPhase::P2Win) {
+        drawColorQuad(0.50f, 0.42f, 0.26f, 0.055f, 0.86f, 0.18f, 0.24f, 0.72f);
+    }
+    glBindVertexArray(0);
+}
+
+void GlesRenderer::renderPlayableArena(const TouchInput& input, const GameWorld& world, bool has_iso) {
+    updatePerfTiming();
+
+    glClearColor(0.06f, 0.09f, 0.15f, 1.0f);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+
+    if (!has_iso || mesh_vert_count_ == 0 || !mesh_vao_) {
+        render(input, has_iso);
+        return;
+    }
+
+    float cx = 0.0f, cy = 22.0f, cz = 0.0f, dist = 210.0f;
+    world.cameraFocus(cx, cy, cz, dist);
+    float aspect = static_cast<float>(width_) / static_cast<float>(height_);
+    Mat4 proj = matPerspective(0.75f, aspect, 4.0f, 1400.0f);
+    Mat4 view = matMul(matTranslate(0.0f, -18.0f, -dist), matRotateX(0.32f));
+    Mat4 vp = matMul(proj, matMul(view, matTranslate(-cx, -cy, -cz)));
+
+    // Simple battle floor disc using color_prog_ (projected ground plane)
+    glEnable(GL_DEPTH_TEST);
+    glDisable(GL_CULL_FACE);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+
+    glUseProgram(mesh_prog_);
+    if (!textures_.empty()) {
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, textures_[0].id);
+        glUniform1i(mesh_u_samp_, 0);
+        glUniform1i(mesh_u_use_tex_, 1);
+    } else {
+        glUniform1i(mesh_u_use_tex_, 0);
+    }
+
+    glBindVertexArray(mesh_vao_);
+    float sc = world.modelScale();
+    drawFighterModel(world.p1(), vp, sc, mat_tint_[0], mat_tint_[1], mat_tint_[2]);
+    drawFighterModel(world.p2(), vp, sc, 0.72f, 0.90f, 1.25f);
+    glBindVertexArray(0);
+
+    // Horizon / stage strip + HUD + touch controller overlay
+    glDisable(GL_DEPTH_TEST);
+    glBindVertexArray(quad_vao_);
+    drawColorQuad(0.50f, 0.80f, 0.50f, 0.20f, 0.08f, 0.14f, 0.22f, 0.35f);
+    glBindVertexArray(0);
+
+    drawArenaHud(world);
 }
 
 } // namespace dra2

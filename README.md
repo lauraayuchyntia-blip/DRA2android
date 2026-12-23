@@ -55,7 +55,8 @@ Prebuilt debug APKs are generated directly by the **GitHub Actions** workflow:
 | OpenSL ES streaming audio | `audio_player.cpp` | [x] | Double-buffered ring queue + `SHAREDSO`/`STREAMS` detection |
 | Lua extractor & config host | `lua_loader.cpp`, `lua_runtime.cpp` | [x] | 23/23 scripts, 18 `doresource` deps, 129 config numbers |
 | Optional Lua 5.4 VM hook | `CMakeLists.txt` | [x] | Enable via `-DDRA2_ENABLE_LUA_VM=ON` |
-| GS HLE GIFtag parser & GLES replay | `gs_hle.cpp`, `gles_renderer.cpp` | [x] | `PACKED` / `REGLIST` / `IMAGE` + `renderGsDrawList()` |
+| GS HLE GIFtag parser & PS2 Gouraud renderer | `gs_hle.cpp`, `gles_renderer.cpp` | [x] | Per-vertex Gouraud (`0x80` GS 2× modulate), alpha cutout, smooth normals |
+| Playable 3D Arena loop (P1 vs CPU) | `game_world.cpp`, `gles_renderer.cpp` | [x] | Movement, jump/dash/block, light/heavy/special attacks, HP/Energy HUD, SFX triggers, KO & rematch |
 | Recomp section bridge & SDK stubs | `recomp_bridge.cpp`, `recomp_stubs.cpp` | [x] | 11 sections + **108 Sony SDK stubs** mapped (`GS/DMA=7`, `CD=5`, `MC=15`, `Pad=18`, `NativeHost=16`, `Tracked=47`) |
 | Unity-build shard generator | `recomp/generate_unity_build.py` | [x] | Batches 11,715 `.cpp` into **92 shards** + 5 large files for CI RAM safety |
 | Optional private recomp CMake hook | `app/src/main/cpp/CMakeLists.txt` | [x] | Enable via `-DDRA2_RECOMP_UNITY_DIR=<path>` + `-DDRA2_PS2RECOMP_RUNTIME_DIR=<path>` |

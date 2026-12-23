@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "bmsh_decoder.h"
+#include "game_world.h"
 #include "gs_hle.h"
 #include "gshd_loader.h"
 #include "surf_decoder.h"
@@ -20,6 +21,7 @@ struct GlTextureSlot {
 };
 
 enum class RenderMode {
+    PlayableArena,
     Mesh3D,
     TextureGrid,
 };
@@ -35,6 +37,7 @@ struct PerfStats {
 
 class GlesRenderer {
 public:
+    struct Mat4 { float m[16]{}; };
     GlesRenderer() = default;
     ~GlesRenderer();
 
@@ -50,7 +53,9 @@ public:
     void setMode(RenderMode mode) { mode_ = mode; }
     RenderMode mode() const { return mode_; }
     void toggleMode() {
-        mode_ = (mode_ == RenderMode::Mesh3D) ? RenderMode::TextureGrid : RenderMode::Mesh3D;
+        if (mode_ == RenderMode::PlayableArena) mode_ = RenderMode::Mesh3D;
+        else if (mode_ == RenderMode::Mesh3D) mode_ = RenderMode::TextureGrid;
+        else mode_ = RenderMode::PlayableArena;
     }
 
     // Performance test session (2-3 min profiling)
@@ -59,6 +64,7 @@ public:
     PerfStats perfStats() const { return perf_; }
 
     void render(const TouchInput& input, bool has_iso);
+    void renderPlayableArena(const TouchInput& input, const GameWorld& world, bool has_iso);
     void renderGsDrawList(const GsHleContext& gs);
     size_t textureCount() const { return textures_.size(); }
     uint32_t meshTriangleCount() const { return mesh_tri_count_; }
@@ -69,6 +75,8 @@ private:
     void drawColorQuad(float cx, float cy, float hw, float hh, float r, float g, float b, float a);
     void drawTexQuad(GLuint tex_id, float cx, float cy, float hw, float hh);
     void drawMesh3D();
+    void drawFighterModel(const FighterState& f, const Mat4& vp, float base_scale, float tint_r, float tint_g, float tint_b);
+    void drawArenaHud(const GameWorld& world);
     void applyTextureFilter();
     void updatePerfTiming();
 

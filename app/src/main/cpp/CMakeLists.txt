@@ -13,6 +13,7 @@ add_library(dra2_native SHARED
     body_loader.cpp
     banm_loader.cpp
     skeleton_skinning.cpp
+    game_world.cpp
     gshd_loader.cpp
     lua_loader.cpp
     lua_runtime.cpp

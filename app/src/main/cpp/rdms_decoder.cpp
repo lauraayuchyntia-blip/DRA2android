@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <unordered_map>
 #include <vector>
 
 namespace dra2 {
@@ -35,6 +36,66 @@ void computeNormal(MeshVertex& a, MeshVertex& b, MeshVertex& c) {
     a.nx = b.nx = c.nx = nx;
     a.ny = b.ny = c.ny = ny;
     a.nz = b.nz = c.nz = nz;
+}
+
+struct Vec3Acc {
+    float x = 0.0f, y = 0.0f, z = 0.0f;
+};
+
+struct PosKey {
+    int32_t x, y, z;
+    bool operator==(const PosKey& o) const { return x == o.x && y == o.y && z == o.z; }
+};
+
+struct PosKeyHash {
+    size_t operator()(const PosKey& k) const {
+        size_t h = static_cast<size_t>(k.x) * 73856093u;
+        h ^= static_cast<size_t>(k.y) * 19349663u;
+        h ^= static_cast<size_t>(k.z) * 83492791u;
+        return h;
+    }
+};
+
+void recomputeSmoothNormals(std::vector<MeshVertex>& verts) {
+    // Accumulate area-weighted face normals at matching vertex positions (PS2 V3-16 are integer).
+    std::unordered_map<PosKey, Vec3Acc, PosKeyHash> acc;
+    acc.reserve(verts.size() / 2 + 16);
+    for (size_t i = 0; i + 2 < verts.size(); i += 3) {
+        const MeshVertex& a = verts[i];
+        const MeshVertex& b = verts[i + 1];
+        const MeshVertex& c = verts[i + 2];
+        float ux = b.x - a.x, uy = b.y - a.y, uz = b.z - a.z;
+        float vx = c.x - a.x, vy = c.y - a.y, vz = c.z - a.z;
+        float nx = uy * vz - uz * vy;
+        float ny = uz * vx - ux * vz;
+        float nz = ux * vy - uy * vx;
+        for (size_t k = 0; k < 3; ++k) {
+            const MeshVertex& v = verts[i + k];
+            PosKey key{
+                static_cast<int32_t>(std::lround(v.x)),
+                static_cast<int32_t>(std::lround(v.y)),
+                static_cast<int32_t>(std::lround(v.z))
+            };
+            auto& sum = acc[key];
+            sum.x += nx; sum.y += ny; sum.z += nz;
+        }
+    }
+    for (auto& v : verts) {
+        PosKey key{
+            static_cast<int32_t>(std::lround(v.x)),
+            static_cast<int32_t>(std::lround(v.y)),
+            static_cast<int32_t>(std::lround(v.z))
+        };
+        auto it = acc.find(key);
+        if (it != acc.end()) {
+            float len = std::sqrt(it->second.x * it->second.x + it->second.y * it->second.y + it->second.z * it->second.z);
+            if (len > 1e-6f) {
+                v.nx = it->second.x / len;
+                v.ny = it->second.y / len;
+                v.nz = it->second.z / len;
+            }
+        }
+    }
 }
 } // namespace
 
@@ -119,6 +180,10 @@ bool decodeRdmsMesh(const uint8_t* data, size_t size, DecodedMesh& out, std::str
             }
         }
         pos += 4;
+    }
+
+    if (out.triangle_count > 0) {
+        recomputeSmoothNormals(out.vertices);
     }
 
     if (out.triangle_count == 0) {

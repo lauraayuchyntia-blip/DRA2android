@@ -1,5 +1,6 @@
 #include <jni.h>
 #include <android/log.h>
+#include <chrono>
 #include <mutex>
 #include <sstream>
 #include <string>
@@ -10,6 +11,7 @@
 #include "bmsh_decoder.h"
 #include "body_loader.h"
 #include "engine_diagnostics.h"
+#include "game_world.h"
 #include "gles_renderer.h"
 #include "gshd_loader.h"
 #include "iso9660.h"
@@ -33,6 +35,9 @@ dra2::TouchInput g_input;
 dra2::AudioPlayer g_audio;
 dra2::LuaRuntimeHost g_lua_host;
 dra2::SkeletonPalette g_skeleton;
+dra2::GameWorld g_world;
+std::vector<dra2::DecodedWave> g_sfx_cache;
+std::chrono::steady_clock::time_point g_last_game_tp = std::chrono::steady_clock::now();
 dra2::EngineDiagnostics g_diag;
 std::vector<uint8_t> g_active_res_raw;
 int g_wave_index = 0;
@@ -114,8 +119,10 @@ std::string loadCurrentArchiveAndAssets() {
         std::string err;
         if (dra2::decodeBmshMesh(ptr, sz, mesh, err)) {
             g_renderer.uploadMesh(mesh);
+            g_world.setModelRadius(mesh.radius);
+            g_world.resetMatch();
             tris = mesh.triangle_count;
-            g_renderer.setMode(dra2::RenderMode::Mesh3D);
+            g_renderer.setMode(dra2::RenderMode::PlayableArena);
         } else {
             g_renderer.clearMesh();
             g_renderer.setMode(dra2::RenderMode::TextureGrid);
@@ -180,12 +187,16 @@ std::string loadCurrentArchiveAndAssets() {
     auto rdms_all = archive.findEntriesByTag("rdms");
     auto wave_all = archive.findEntriesByTag("wave");
     size_t waves_ok = 0;
+    g_sfx_cache.clear();
     for (size_t idx : wave_all) {
         uint32_t sz = 0;
         const uint8_t* ptr = archive.entryData(idx, sz);
         dra2::DecodedWave w;
         std::string err;
         if (dra2::decodeWaveAdpcm(ptr, sz, w, err)) {
+            if (g_sfx_cache.size() < 4 && !w.pcm.empty()) {
+                g_sfx_cache.push_back(w);
+            }
             ++waves_ok;
         }
     }
@@ -232,7 +243,26 @@ Java_com_dra2_nativeport_Dra2Native_onSurfaceChanged(JNIEnv*, jobject, jint w, j
 JNIEXPORT void JNICALL
 Java_com_dra2_nativeport_Dra2Native_onDrawFrame(JNIEnv*, jobject) {
     std::lock_guard<std::mutex> lock(g_mutex);
-    g_renderer.render(g_input, g_iso.isOpen());
+    auto now = std::chrono::steady_clock::now();
+    float dt = std::chrono::duration<float>(now - g_last_game_tp).count();
+    g_last_game_tp = now;
+    if (g_iso.isOpen() && g_renderer.mode() == dra2::RenderMode::PlayableArena) {
+        dra2::GameEvents ev = g_world.step(dt, g_input.state().buttons);
+        if (!g_sfx_cache.empty()) {
+            size_t pick = 0;
+            bool play = false;
+            if (ev.ko && g_sfx_cache.size() > 3) { pick = 3; play = true; }
+            else if (ev.hit_landed && g_sfx_cache.size() > 1) { pick = 1; play = true; }
+            else if ((ev.heavy_swing || ev.special_cast) && g_sfx_cache.size() > 2) { pick = 2; play = true; }
+            else if (ev.jump) { pick = 0; play = true; }
+            if (play) {
+                g_audio.playPcm16Mono(g_sfx_cache[pick].pcm, g_sfx_cache[pick].sample_rate, false);
+            }
+        }
+        g_renderer.renderPlayableArena(g_input, g_world, true);
+    } else {
+        g_renderer.render(g_input, g_iso.isOpen());
+    }
 }
 
 JNIEXPORT void JNICALL
@@ -289,7 +319,7 @@ JNIEXPORT jstring JNICALL
 Java_com_dra2_nativeport_Dra2Native_onToggleMode(JNIEnv* env, jobject) {
     std::lock_guard<std::mutex> lock(g_mutex);
     g_renderer.toggleMode();
-    std::string mode = (g_renderer.mode() == dra2::RenderMode::Mesh3D) ? "3D Mesh" : "Texture Grid";
+    std::string mode = (g_renderer.mode() == dra2::RenderMode::PlayableArena) ? "Arena Playable" : ((g_renderer.mode() == dra2::RenderMode::Mesh3D) ? "3D Mesh" : "Texture Grid");
     g_status = "Mode: " + mode + " · tris=" + std::to_string(g_renderer.meshTriangleCount());
     return env->NewStringUTF(g_status.c_str());
 }
