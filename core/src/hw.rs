@@ -1,6 +1,8 @@
 use crate::*;
 // Memory-mapped hardware (anything outside EE RAM / scratchpad). Filled in as the game needs it.
 static mut LOGN: u32 = 0;
+static mut SEEN: Vec<u64> = Vec::new();
+unsafe fn seen(rw: u64, a: u32, v: u64, sz: i32) { let k = (rw << 40) | (a as u64 & 0x1fffffff); if !crate::sys::SYSLOG || (0x10000000..=0x10001fff).contains(&(a & 0x1fffffff)) { return; } if !SEEN.contains(&k) && SEEN.len() < 4000 { SEEN.push(k); eprintln!("[hwseen] {} sz{} {:08x} = {:x}", if rw == 0 { "r" } else { "w" }, sz, a, v); } }
 pub static mut TRACE: bool = false;
 #[no_mangle]
 pub unsafe extern "C" fn hw_r(a: u32, sz: i32) -> u32 {
@@ -10,6 +12,7 @@ pub unsafe extern "C" fn hw_r(a: u32, sz: i32) -> u32 {
         0x12001000 => GS_CSR | ((crate::sys::VBLANKS as u32 & 1) << 13) | 0x2,
         _ => 0,
     };
+    seen(0, a, v as u64, sz);
     if TRACE && LOGN < 200 { LOGN += 1; eprintln!("hw r{} {:08x} -> {:x}", sz, a, v); }
     v
 }
@@ -28,9 +31,11 @@ pub static mut GS_CSR: u32 = 0;
 #[no_mangle]
 pub unsafe extern "C" fn hw_w(a: u32, v: u64, sz: i32) {
     let p = a & 0x1fffffff; if (0x10000000..=0x1000ffff).contains(&p) { timers_w(p, v); } if p == 0x12001000 { GS_CSR &= !(v as u32 & 0x1c); }
+    seen(1, a, v, sz);
     if TRACE && LOGN < 200 { LOGN += 1; eprintln!("hw w{} {:08x} = {:x}", sz, a, v); }
 }
 #[no_mangle]
 pub unsafe extern "C" fn hw_w128(a: u32, lo: u64, hi: u64) {
+    seen(1, a, lo, 16);
     if TRACE && LOGN < 200 { LOGN += 1; eprintln!("hw w128 {:08x} = {:x}_{:x}", a, hi, lo); }
 }

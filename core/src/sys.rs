@@ -167,7 +167,7 @@ pub unsafe extern "C" fn ps2_syscall(pc: u32) {
         0x7c => g_ret = Some(if a[0] == 3 || a[0] == 4 { (-1i64) as u64 } else { 0 }),
         0x64 | 0x65 | 0x70 | 0x71 => g_ret = Some(0),
         0x74 => { let old = SYSCALL_H[a[0] as usize & 255]; SYSCALL_H[a[0] as usize & 255] = a[1]; wr32(0x11000 + (a[0] & 255) * 4, a[1]); g_ret = Some(old as u64); }
-        0x7f => g_ret = Some(0x2000000),
+        0x7f => { let sp = R[29] as u32; let mut v = vec![]; for i in 0..200 { let x = rd32(sp + i * 4); if x >= 0x100000 && x < 0x429380 && x & 3 == 0 { v.push(format!("{:x}", x)); } } eprintln!("GetMemSize stack-ra: {}", v.join(" ")); g_ret = Some(0x2000000) }
         0x14 => { ENABLED_INTC |= 1 << a[0]; g_ret = Some(1); }
         0x15 => { ENABLED_INTC &= !(1 << a[0]); g_ret = Some(1); }
         0x16 | 0x17 => g_ret = Some(1),
@@ -176,7 +176,7 @@ pub unsafe extern "C" fn ps2_syscall(pc: u32) {
         0x11 | 0x13 => { HANDLERS.retain(|h| h.3 != a[1] && h.3 != a[0]); g_ret = Some(0); }
         0x73 => { VSYNC_FLAGS = (a[0], a[1]); g_ret = Some(0); }
         0x02 => g_ret = Some(0),
-        0x04 => { eprintln!("Exit() called"); std::process::exit(0); }
+        0x04 => { dbg_strings(); { let sp = R[29] as u32; let mut v = vec![]; for i in 0..300 { let x = rd32(sp + i * 4); if x >= 0x100000 && x < 0x429380 && x & 3 == 0 { v.push(format!("{:x}", x)); } } eprintln!("Exit() called ra={:08x} sp={:08x} stack-ra: {}", R[31] as u32, R[29] as u32, v.join(" ")); } std::process::exit(0); }
         // ---- threads
         0x20 => { let p = a[0]; let mut g = SCHED.lock().unwrap(); let s = g.as_mut().unwrap();
             let t = Thr { st: St::Dormant, prio: rd32(p + 20) as i32, entry: rd32(p + 4), arg: 0, stack: rd32(p + 8), stack_size: rd32(p + 12), gp: rd32(p + 16), wake: 0, ctx: None, started: false, ret: 0 };
@@ -224,3 +224,36 @@ pub unsafe fn irq_poke() { irq_pending = 1; }
 static mut IMR: u64 = 0;
 
 static mut IDLE_N: u32 = 0;
+
+unsafe fn dbg_strings() {
+    let ram = std::slice::from_raw_parts(EE, EE_RAM);
+    let pats: [&[u8]; 8] = [b"attempt to", b"bad argument", b"error", b"cannot", b"not enough", b".lua", b"stack overflow", b"nil value"];
+    let mut shown = 0;
+    for pat in pats.iter() {
+        let mut i = 0x600000usize;
+        while i + pat.len() < ram.len() && shown < 40 {
+            if &ram[i..i + pat.len()] == *pat {
+                let mut a = i; while a > 0 && ram[a - 1] >= 32 && ram[a - 1] < 127 && i - a < 120 { a -= 1; }
+                let mut b = i; while b < ram.len() && ram[b] >= 32 && ram[b] < 127 && b - i < 200 { b += 1; }
+                eprintln!("[dbgstr {:08x}] {}", a, String::from_utf8_lossy(&ram[a..b])); shown += 1; i = b;
+            } else { i += 1; }
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn lua_throw_dbg(l: u32, code: u64) {
+    eprintln!("[luathrow] L={:08x} code={} errorJmp={:08x}", l, code as i32, rd32(l + 80));
+    let ok = |a: u32| a >= 0x100000 && a < 0x1fff000;
+    for i in 0..60u32 {
+        let w = rd32(l + i * 4);
+        for p in [w, w.wrapping_sub(16)] {
+            if !ok(p) || !ok(p + 16) { continue; }
+            if rd32(p + 8) == 4 {
+                let ts = rd32(p);
+                if ok(ts) && ok(ts + 16) { let len = rd32(ts + 12); if len > 0 && len < 600 { let b: Vec<u8> = (0..len).map(|k| *EE.add(((ts + 16 + k) & 0x1ffffff) as usize)).collect();
+                    if b.iter().all(|c| *c >= 32 && *c < 127 || *c == 10) { eprintln!("[luathrow] L+{}*4 -> {:08x} str: {}", i, p, String::from_utf8_lossy(&b)); } } }
+            }
+        }
+    }
+}

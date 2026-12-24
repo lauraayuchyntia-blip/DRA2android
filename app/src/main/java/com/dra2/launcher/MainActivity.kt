@@ -31,6 +31,7 @@ class MainActivity : Activity() {
         l.addView(btn("Test Performance") { runBench() })
         l.addView(btn("Mulai Game") { start() })
         l.addView(btn("Lihat log terakhir") { showLog() })
+        l.addView(btn("Simpan log ke file") { saveLog() })
         status = tv(prefs.getString("bench", "") ?: "", 13f, 0xFFA8E6B0.toInt()).apply { setPadding(0, 32, 0, 0) }
         l.addView(ScrollView(this).apply { addView(status) })
         setContentView(l)
@@ -38,6 +39,14 @@ class MainActivity : Activity() {
 
     override fun onActivityResult(rq: Int, rs: Int, d: Intent?) {
         val u = d?.data ?: return
+        if (rq == 2 && rs == RESULT_OK) {
+            try {
+                val f = File(filesDir, "ps2.log")
+                contentResolver.openOutputStream(u, "wt")?.use { o -> if (f.exists()) f.inputStream().use { it.copyTo(o) } }
+                status.text = "Log disimpan (${f.length() / 1024} KB): ${u.lastPathSegment}"
+            } catch (e: Exception) { status.text = "Gagal simpan log: ${e.message}" }
+            return
+        }
         if (rq == 1 && rs == RESULT_OK) {
             try { contentResolver.takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) {}
             val name = u.lastPathSegment ?: u.toString()
@@ -67,6 +76,13 @@ class MainActivity : Activity() {
         val perf = perfSwitch.isChecked
         File(filesDir, "config.txt").writeText("res_scale=${prefs.getFloat("res", 1.0f)}\nframeskip=${prefs.getInt("skip", 0)}\nperf_mode=${if (perf) 1 else 0}\ntarget_fps=60\n")
         startActivity(Intent(this, GameActivity::class.java).putExtra("iso", iso).putExtra("perf", perf))
+    }
+
+    private fun saveLog() {
+        val f = File(filesDir, "ps2.log")
+        if (!f.exists() || f.length() == 0L) { status.text = "Belum ada log. Jalankan game dulu."; return }
+        val ts = java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US).format(java.util.Date())
+        startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply { addCategory(Intent.CATEGORY_OPENABLE); type = "text/plain"; putExtra(Intent.EXTRA_TITLE, "ps2-$ts.log") }, 2)
     }
 
     private fun showLog() {

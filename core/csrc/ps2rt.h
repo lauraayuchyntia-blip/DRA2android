@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
+#include <setjmp.h>
 typedef uint8_t u8;typedef int8_t s8;typedef uint16_t u16;typedef int16_t s16;typedef uint32_t u32;typedef int32_t s32;typedef uint64_t u64;typedef int64_t s64;
 extern u64 R[32],RH[32],HI,LO,HI1,LO1;extern u32 SA;extern float F[32],ACC;extern int FC;
 extern u8*EE;extern u8 SPR[16384];
@@ -75,3 +76,6 @@ int cop0_eret_err(void);
 #define ERET() do{if(!cop0_eret_err())CALLX(cop0_epc());return;}while(0)
 void ps2_ei(int on);
 void ftab_init(void);
+
+void* sj_reg(u32 buf);void sj_long(u32 buf);void f_3fdad0(void);
+#define SETJMP_CALL() do{jmp_buf*jb_=(jmp_buf*)sj_reg((u32)R[4]);if(!_setjmp(*jb_)){f_3fdad0();}}while(0)
