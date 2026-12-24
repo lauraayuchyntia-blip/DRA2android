@@ -1,0 +1,11 @@
+plugins { id 'com.android.application'; id 'org.jetbrains.kotlin.android' }
+android {
+    namespace 'com.dra2.launcher'
+    compileSdk 34
+    defaultConfig { applicationId 'com.dra2.launcher'; minSdk 24; targetSdk 34; versionCode 1; versionName '0.1'; ndk { abiFilters 'arm64-v8a' } }
+    signingConfigs { rel { storeFile file('../release.jks'); storePassword 'hamsterball'; keyAlias 'hb'; keyPassword 'hamsterball' } }
+    buildTypes { release { signingConfig signingConfigs.rel; minifyEnabled false } }
+    packagingOptions { jniLibs { useLegacyPackaging = true } }
+    lint { abortOnError false; checkReleaseBuilds false }
+    kotlinOptions { jvmTarget = '17' }
+}
