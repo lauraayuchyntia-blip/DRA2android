@@ -13,7 +13,7 @@ use std::os::unix::io::FromRawFd;
     fn eglSwapBuffers(d: *mut c_void, s: *mut c_void) -> u32; fn eglSwapInterval(d: *mut c_void, i: i32) -> u32;
 }
 #[link(name = "GLESv3")] extern "C" { fn glClearColor(r: f32, g: f32, b: f32, a: f32); fn glClear(m: u32); }
-extern "C" { fn dup2(a: i32, b: i32) -> i32; fn open(p: *const i8, f: i32, m: i32) -> i32; }
+extern "C" { fn dup2(a: i32, b: i32) -> i32; }
 
 static mut RUNNING: bool = false;
 
@@ -28,7 +28,7 @@ fn home() -> String { std::env::var("PS2_HOME").unwrap_or_else(|_| "/data/local/
     if RUNNING { return; } RUNNING = true;
     let win = ANativeWindow_fromSurface(env, surface) as usize;
     let h = home();
-    let log = format!("{}/ps2.log\0", h); let fd = open(log.as_ptr() as *const i8, 0o1101, 0o644); if fd >= 0 { dup2(fd, 2); }
+    if let Ok(f) = std::fs::OpenOptions::new().create(true).write(true).truncate(true).open(format!("{}/ps2.log", h)) { use std::os::unix::io::AsRawFd; dup2(f.as_raw_fd(), 2); std::mem::forget(f); }
     std::thread::Builder::new().name("ps2-game".into()).stack_size(128 << 20).spawn(move || game_main(win as *mut c_void, iso_fd, h)).ok();
 }
 #[no_mangle] pub unsafe extern "system" fn Java_com_dra2_launcher_Native_nativeStop(_e: *mut c_void, _c: *mut c_void) { RUNNING = false; }
