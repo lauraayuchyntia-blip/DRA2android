@@ -62,6 +62,7 @@ struct R {
     prog: U, bprog: U, vbo: U, u: [I; 8], bu: [I; 2], ub: I,
     texs: HashMap<u32, (U, i32, i32)>, surfs: HashMap<u32, Surf>, depth: HashMap<(u32, i32, i32), U>,
     frame: u64, skip: u32, errs: u32, nlog: u32,
+    dstat: [u32; 8], nthumb: u32,
 }
 
 unsafe fn compile(kind: U, src: &str) -> U {
@@ -149,6 +150,7 @@ impl R {
             let f = if st.linear { 0x2601 } else { 0x2600 };
             glTexParameteri(TEX2D, 0x2800, f); glTexParameteri(TEX2D, 0x2801, f); glTexParameteri(TEX2D, 0x2802, wrap(st.wms)); glTexParameteri(TEX2D, 0x2803, wrap(st.wmt));
         }
+        self.dstat[0] += 1; self.dstat[1] += b.verts.len() as u32; if tme != 0 { self.dstat[2] += 1; } else if !matches!(st.tex, TexSel::None) { self.dstat[3] += 1; } if st.abe { self.dstat[4] += 1; } if never_fail { self.dstat[5] += 1; } if st.fbp != 0 { self.dstat[6] += 1; }
         glUniform1i(self.u[1], tme); glUniform1i(self.u[2], st.tfx as I); glUniform1i(self.u[3], st.tcc as I); glUniform1i(self.u[4], (st.ate && !never_fail) as I);
         glUniform1i(self.u[5], st.atst as I); glUniform1i(self.u[6], st.aref as I); glUniform2f(self.u[7], ts.0, ts.1);
         glBindBuffer(0x8892, self.vbo);
@@ -178,6 +180,7 @@ impl R {
             glUniform1i(self.bu[1], 0);
             glDrawArrays(TRIANGLES, 0, 3);
         }
+        if self.frame % 240 == 0 && self.nthumb < 40 { self.nthumb += 1; self.thumb(p); }
         #[cfg(feature = "gl_headless")] if self.frame % 30 == 0 { self.dump(); }
         #[cfg(feature = "gl_headless")] if self.frame % 150 == 0 { for (fbp, sf) in self.surfs.iter() {
             glBindFramebuffer(FB, sf.fbo); let (w, h) = (sf.pw, sf.ph); let mut px = vec![0u8; (w * h * 4) as usize];
@@ -188,6 +191,22 @@ impl R {
             let _ = std::fs::write(format!("{}/s{:05}_fbp{}.ppm", dir, self.frame, fbp), out); }
             glBindFramebuffer(FB, 0); }
         eglSwapBuffers(self.d, self.s);
+    }
+
+    /// diagnostics: draw statistics since the last call + a 48x20 luminance thumbnail of the presented image
+    unsafe fn thumb(&mut self, p: &PresentInfo) {
+        let (w, h) = (self.win_w, self.win_h); let mut px = vec![0u8; (w * h * 4) as usize];
+        glBindFramebuffer(FB, 0); glReadPixels(0, 0, w, h, RGBA, UBYTE, px.as_mut_ptr() as *mut c_void);
+        let (mut sr, mut sg, mut sb, mut mx) = (0u64, 0u64, 0u64, 0u32);
+        let n = (w * h) as u64; for i in 0..(w * h) as usize { let o = i * 4; sr += px[o] as u64; sg += px[o + 1] as u64; sb += px[o + 2] as u64; mx = mx.max(px[o] as u32 + px[o + 1] as u32 + px[o + 2] as u32); }
+        eprintln!("[diag] present#{} src={} fbp={} data={:?} {}x{}@{},{} avg rgb=({},{},{}) max={}; draws={} verts={} tex={} texMissing={} blend={} neverFail={} offscreen={} surfs={} texs={}",
+            self.frame, if p.data.is_some() { "data" } else { "surf" }, p.fbp, p.data, p.w, p.h, p.dbx, p.dby, sr / n, sg / n, sb / n, mx / 3, self.dstat[0], self.dstat[1], self.dstat[2], self.dstat[3], self.dstat[4], self.dstat[5], self.dstat[6], self.surfs.len(), self.texs.len());
+        self.dstat = [0; 8];
+        if mx > 0 { let ramp = b" .:-=+*#%@"; let (cw, ch) = (48, 20);
+            for cy in 0..ch { let mut line = String::new(); for cx in 0..cw { let (x0, x1) = (cx * w / cw, (cx + 1) * w / cw); let (y0, y1) = (cy * h / ch, (cy + 1) * h / ch); let mut acc = 0u64; let mut c = 0u64;
+                let mut y = y0; while y < y1 { let mut x = x0; while x < x1 { let o = (((h - 1 - y) * w + x) * 4) as usize; acc += px[o] as u64 + px[o + 1] as u64 + px[o + 2] as u64; c += 3; x += 7; } y += 7; }
+                let l = if c > 0 { (acc / c) as usize } else { 0 }; line.push(ramp[(l * 9 / 255).min(9)] as char); }
+                eprintln!("[thumb] {}", line); } }
     }
 
     #[cfg(feature = "gl_headless")]
@@ -233,7 +252,7 @@ pub unsafe fn render_thread(win: *mut c_void, scale: f32, frameskip: u32, runnin
     let u = [uni(prog, "uInv"), uni(prog, "uTme"), uni(prog, "uTfx"), uni(prog, "uTcc"), uni(prog, "uAte"), uni(prog, "uAtst"), uni(prog, "uAref"), uni(prog, "uTS")];
     glUseProgram(prog); glUniform1i(uni(prog, "uTex"), 0);
     let bu = [uni(bprog, "uR"), uni(bprog, "uTex")];
-    let mut r = R { d, s, scale: scale.clamp(0.25, 2.0), win_w: ww, win_h: wh, prog, bprog, vbo, u, bu, ub: 0, texs: HashMap::new(), surfs: HashMap::new(), depth: HashMap::new(), frame: 0, skip: frameskip.min(3), errs: 0, nlog: 0 };
+    let mut r = R { d, s, scale: scale.clamp(0.25, 2.0), win_w: ww, win_h: wh, prog, bprog, vbo, u, bu, ub: 0, texs: HashMap::new(), surfs: HashMap::new(), depth: HashMap::new(), frame: 0, skip: frameskip.min(3), errs: 0, nlog: 0, dstat: [0; 8], nthumb: 0 };
     let mut idle = 0u32;
     while running() {
         let c = { let mut q = Q.lock().unwrap(); if q.is_empty() { let (g, _) = QCV.wait_timeout(q, std::time::Duration::from_millis(50)).unwrap(); q = g; } q.pop_front() };
