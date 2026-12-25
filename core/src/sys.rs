@@ -116,12 +116,13 @@ pub unsafe fn run_irqs() {
     let nv = NEXT_VBL.get_or_insert(now + std::time::Duration::from_micros(16667));
     if now >= *nv {
         *nv += std::time::Duration::from_micros(16667); if now > *nv { *nv = now + std::time::Duration::from_micros(16667); }
-        VBLANKS += 1; crate::iop::pad_vblank(); crate::hw::GS_CSR |= 8;
+        VBLANKS += 1; crate::iop::pad_vblank(); crate::hw::GS_CSR |= 8; crate::hw::INTC_STAT |= 0xc; crate::gs::gs().vsync();
         if VSYNC_FLAGS.0 != 0 { wr32(VSYNC_FLAGS.0, 1); }
         if VSYNC_FLAGS.1 != 0 { wr32(VSYNC_FLAGS.1, 0x2000_0000 | (VBLANKS as u32 & 1) << 13); }
         if IE { fire_intc(2); fire_intc(3); } // VBLANK_START=2, VBLANK_END=3
     }
     if IE { crate::iop::deliver(); }
+    if IE && crate::hw::DMAC_PEND != 0 { let p = crate::hw::DMAC_PEND; crate::hw::DMAC_PEND = 0; for ch in 0..10 { if p & (1 << ch) != 0 { fire_dmac(ch); } } }
 }
 pub unsafe fn fire_dmac(ch: u32) {
     let hs: Vec<(u32, u32, u32, u32)> = HANDLERS.iter().cloned().filter(|h| h.0 == (0x100 | ch)).collect();

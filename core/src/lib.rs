@@ -6,6 +6,11 @@ pub mod iop;
 pub mod vu0;
 pub mod iso;
 pub mod perf;
+pub mod gs;
+pub mod vif;
+pub mod vu1;
+#[cfg(any(target_os = "android", feature = "gl_check"))]
+pub mod gl;
 
 extern "C" {
     pub static mut R: [u64; 32];

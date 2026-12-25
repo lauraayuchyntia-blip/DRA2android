@@ -11,6 +11,9 @@ crate-type = ["cdylib", "rlib"]
 name = "ps2run"
 path = "src/main.rs"
 
+[features]
+gl_check = []
+
 [build-dependencies]
 cc = { version = "1", features = ["parallel"] }
 

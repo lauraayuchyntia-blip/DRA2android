@@ -36,9 +36,11 @@ fn home() -> String { std::env::var("PS2_HOME").unwrap_or_else(|_| "/data/local/
 unsafe fn game_main(win: *mut c_void, iso_fd: i32, h: String) {
     let cfg = perf::PerfCfg::load(&format!("{}/config.txt", h));
     eprintln!("ps2core start, cfg={:?}", cfg);
-    // presenter thread (EGL) -- placeholder until the GS renderer lands; shows boot progress as a colour pulse
+    // renderer thread (EGL + GLES 3.0): executes the GS draw commands
     let w = win as usize;
-    std::thread::spawn(move || present_loop(w as *mut c_void));
+    gs::RENDER_ON = true;
+    let (sc, fs) = (cfg.res_scale, cfg.frameskip);
+    std::thread::Builder::new().name("ps2-gl".into()).stack_size(8 << 20).spawn(move || gl::render_thread(w as *mut c_void, sc, fs, &is_running)).ok();
     let iso = match iso::Iso::from_file(std::fs::File::from_raw_fd(iso_fd)) { Ok(i) => i, Err(e) => { eprintln!("ISO open failed: {}", e); return; } };
     let elf = match iso.read_file("SLUS_210.67") { Some(e) => e, None => { eprintln!("SLUS_210.67 not found in ISO"); return; } };
     iop::set_iso(iso);
@@ -51,15 +53,4 @@ unsafe fn game_main(win: *mut c_void, iso_fd: i32, h: String) {
     ps2_call(entry);
 }
 
-unsafe fn present_loop(win: *mut c_void) {
-    let d = eglGetDisplay(std::ptr::null_mut()); eglInitialize(d, std::ptr::null_mut(), std::ptr::null_mut());
-    let ca = [0x3024, 8, 0x3023, 8, 0x3022, 8, 0x3040, 0x40, 0x3038]; // RGB8, ES3
-    let mut cfg: *mut c_void = std::ptr::null_mut(); let mut n = 0;
-    eglChooseConfig(d, ca.as_ptr(), &mut cfg, 1, &mut n);
-    let s = eglCreateWindowSurface(d, cfg, win, std::ptr::null());
-    let cx = eglCreateContext(d, cfg, std::ptr::null_mut(), [0x3098, 3, 0x3038].as_ptr());
-    eglMakeCurrent(d, s, s, cx); eglSwapInterval(d, 1);
-    let mut f = 0u32;
-    while RUNNING { f += 1; let t = (sys::VBLANKS as f32 * 0.02).sin() * 0.5 + 0.5; glClearColor(0.05, 0.05 + 0.2 * t, 0.15, 1.0); glClear(0x4000); eglSwapBuffers(d, s); let _ = f; }
-    ANativeWindow_release(win);
-}
+fn is_running() -> bool { unsafe { RUNNING } }
