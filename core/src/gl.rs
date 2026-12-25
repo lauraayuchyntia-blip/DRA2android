@@ -106,7 +106,7 @@ impl R {
         glBindFramebuffer(FB, fbo);
         if self.nlog < 6 { self.nlog += 1; eprintln!("[gl] draw verts={} fbp={} fbw={} zbp={} ztst={} zte={} abe={} tex={:?} tfx={} ate={} scis={:?}", b.verts.len(), st.fbp, st.fbw, st.zbp, st.ztst, st.zte, st.abe, st.tex, st.tfx, st.ate, st.scis); }
         let rb = self.depth_rb(st.zbp, pw, ph); glFramebufferRenderbuffer(FB, DA, RB, rb);
-        if self.nlog < 7 && self.nlog > 0 { let fs = glCheckFramebufferStatus(FB); eprintln!("[gl] fbo+depth status={:x}", fs); }
+        if self.nlog < 6 && self.nlog > 0 { let fs = glCheckFramebufferStatus(FB); eprintln!("[gl] fbo+depth status={:x}", fs); }
         glViewport(0, 0, pw, ph);
         glEnable(0x0C11);
         let sc = self.scale; let (x0, y0, x1, y1) = (st.scis[0], st.scis[1], st.scis[2], st.scis[3]);

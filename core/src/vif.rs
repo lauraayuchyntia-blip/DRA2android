@@ -53,7 +53,7 @@ impl Vif {
         if self.ofst != 0 { self.dbf = !self.dbf; }
         self.tops = self.base + if self.dbf { self.ofst } else { 0 };
         let _ = cmd;
-        if self.id == 1 { crate::vu1::run(imm * 8, self); } else if self.logged < 20 { self.logged += 1; eprintln!("[vif0] MSCAL at {:x} ignored", imm * 8); }
+        if self.id == 1 { let pc = if cmd == 0x17 { crate::vu1::tpc() } else { imm * 8 }; crate::vu1::run(pc, self); } else if self.logged < 20 { self.logged += 1; eprintln!("[vif0] MSCAL at {:x} ignored", imm * 8); }
     }
 
     pub unsafe fn feed(&mut self, p: *const u32, n: usize) {
