@@ -10,17 +10,23 @@ extern u64 R[32],RH[32],HI,LO,HI1,LO1;extern u32 SA;extern float F[32],ACC;exter
 extern u8*EE;extern u8 SPR[16384];
 u32 hw_r(u32 a,int sz);void hw_w(u32 a,u64 v,int sz);void hw_w128(u32 a,u64 lo,u64 hi);
 static inline u8*mp(u32 a){u32 p=a&0x1fffffff;if(p<0x2000000)return EE+p;if((a>>28)==7)return SPR+(a&0x3fff);return 0;}
-#define LDX(T,a,sz) ({u32 a_=(a);u8*p_=mp(a_);T v_;if(p_)memcpy(&v_,p_,sizeof v_);else v_=(T)hw_r(a_,sz);v_;})
+#ifdef PS2_WATCH
+extern u32 WLO,WHI; void watch_hit(u32 a,int sz,const char*fn);
+#define WCHK(a_,sz) if((a_)>=WLO&&(a_)<WHI) watch_hit(a_,sz,__func__);
+#else
+#define WCHK(a_,sz)
+#endif
+#define LDX(T,a,sz) ({u32 a_=(a);WCHK(a_,sz) u8*p_=mp(a_);T v_;if(p_)memcpy(&v_,p_,sizeof v_);else v_=(T)hw_r(a_,sz);v_;})
 #define LB(a) LDX(u8,a,1)
 #define LH(a) LDX(u16,a,2)
 #define LW(a) LDX(u32,a,4)
-#define LD(a) ({u32 a2_=(a);u8*p2_=mp(a2_);u64 v2_;if(p2_)memcpy(&v2_,p2_,8);else v2_=((u64)hw_r(a2_+4,4)<<32)|hw_r(a2_,4);v2_;})
+#define LD(a) ({u32 a2_=(a);WCHK(a2_,8)u8*p2_=mp(a2_);u64 v2_;if(p2_)memcpy(&v2_,p2_,8);else v2_=((u64)hw_r(a2_+4,4)<<32)|hw_r(a2_,4);v2_;})
 #define STX(T,a,v,sz) do{u32 a_=(a);u8*p_=mp(a_);T v_=(T)(v);if(p_)memcpy(p_,&v_,sizeof v_);else hw_w(a_,v_,sz);}while(0)
 #define SB(a,v) STX(u8,a,v,1)
 #define SH(a,v) STX(u16,a,v,2)
 #define SW(a,v) STX(u32,a,v,4)
 #define SD(a,v) STX(u64,a,v,8)
-static inline void LQ(u32 a,u64*lo,u64*hi){u8*p=mp(a&~15u);if(p){memcpy(lo,p,8);memcpy(hi,p+8,8);}else{*lo=hw_r(a,4);*hi=0;}}
+static inline void LQ(u32 a,u64*lo,u64*hi){WCHK(a,16)u8*p=mp(a&~15u);if(p){memcpy(lo,p,8);memcpy(hi,p+8,8);}else{*lo=hw_r(a,4);*hi=0;}}
 static inline void SQ(u32 a,u64 lo,u64 hi){u8*p=mp(a&~15u);if(p){memcpy(p,&lo,8);memcpy(p+8,&hi,8);}else hw_w128(a&~15u,lo,hi);}
 static inline u64 LWL(u32 a,u64 old){u32 s=(a&3)*8,w=LW(a&~3u);u32 o=(u32)old;u32 m=0xffffffffu>>(32-s-8+8*0);(void)m;u32 r=(w<<(24-s))|(o&(0x00ffffffu>>s));return (s64)(s32)r;}
 static inline u64 LWR(u32 a,u64 old){u32 s=(a&3)*8,w=LW(a&~3u);u32 o=(u32)old;u32 r=(w>>s)|(o&(s?0xffffffffu<<(32-s):0));return (s64)(s32)r;}
@@ -58,7 +64,12 @@ extern volatile int irq_pending;
 #define BREAK(pc) ps2_trap(pc)
 #define SYSCALL(pc) ps2_syscall(pc)
 #define POLL() do{if(__builtin_expect(irq_pending,0))ps2_poll();}while(0)
+#ifdef PS2_WATCH
+void ctrace(u32 t,int post);
+#define CALLX(t) do{u32 t__=(t);ctrace(t__,0);if(t__>=0x100000&&t__<0x429380&&ftab[(t__-0x100000)>>2])ftab[(t__-0x100000)>>2]();else ps2_dispatch(t__);ctrace(t__,1);}while(0)
+#else
 #define CALLX(t) do{u32 t__=(t);if(t__>=0x100000&&t__<0x429380&&ftab[(t__-0x100000)>>2])ftab[(t__-0x100000)>>2]();else ps2_dispatch(t__);}while(0)
+#endif
 #define JUMPX(t) CALLX(t)
 void mmi_op(u32 x,int rs,int rt,int rd,int sa,int fn);
 #define MMI(x,rs,rt,rd,sa,fn) mmi_op(x,rs,rt,rd,sa,fn)

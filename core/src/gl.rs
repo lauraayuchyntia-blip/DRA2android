@@ -5,6 +5,7 @@ use std::ffi::c_void;
 
 type U = u32; type I = i32;
 #[cfg_attr(target_os = "android", link(name = "GLESv3"))]
+#[cfg_attr(feature = "gl_headless", link(name = "GLESv2"))]
 extern "C" {
     fn glCreateShader(t: U) -> U; fn glShaderSource(s: U, n: I, src: *const *const u8, len: *const I); fn glCompileShader(s: U);
     fn glGetShaderiv(s: U, p: U, o: *mut I); fn glGetShaderInfoLog(s: U, n: I, l: *mut I, b: *mut u8);
@@ -20,9 +21,10 @@ extern "C" {
     fn glGenBuffers(n: I, b: *mut U); fn glBindBuffer(t: U, b: U); fn glBufferData(t: U, sz: isize, d: *const c_void, u: U);
     fn glEnableVertexAttribArray(i: U); fn glVertexAttribPointer(i: U, n: I, t: U, norm: u8, stride: I, p: *const c_void);
     fn glDrawArrays(m: U, f: I, n: I); fn glClear(m: U); fn glClearColor(r: f32, g: f32, b: f32, a: f32); fn glClearDepthf(d: f32);
-    fn glGetError() -> U; fn glGetString(n: U) -> *const u8;
+    fn glGetError() -> U; fn glGetString(n: U) -> *const u8; fn glReadPixels(x: I, y: I, w: I, h: I, f: U, t: U, d: *mut c_void); fn glFinish();
 }
 #[cfg_attr(target_os = "android", link(name = "EGL"))]
+#[cfg_attr(feature = "gl_headless", link(name = "EGL"))]
 extern "C" {
     fn eglGetDisplay(d: *mut c_void) -> *mut c_void; fn eglInitialize(d: *mut c_void, a: *mut I, b: *mut I) -> U;
     fn eglChooseConfig(d: *mut c_void, attr: *const I, cfg: *mut *mut c_void, n: I, num: *mut I) -> U;
@@ -30,9 +32,10 @@ extern "C" {
     fn eglCreateContext(d: *mut c_void, c: *mut c_void, s: *mut c_void, a: *const I) -> *mut c_void;
     fn eglMakeCurrent(d: *mut c_void, dr: *mut c_void, rd: *mut c_void, c: *mut c_void) -> U;
     fn eglSwapBuffers(d: *mut c_void, s: *mut c_void) -> U; fn eglSwapInterval(d: *mut c_void, i: I) -> U;
+    fn eglBindAPI(a: U) -> U; fn eglCreatePbufferSurface(d: *mut c_void, c: *mut c_void, a: *const I) -> *mut c_void;
     fn eglQuerySurface(d: *mut c_void, s: *mut c_void, a: I, v: *mut I) -> U;
 }
-#[cfg_attr(target_os = "android", link(name = "android"))] extern "C" { fn ANativeWindow_release(w: *mut c_void); }
+#[cfg(target_os = "android")] #[link(name = "android")] extern "C" { fn ANativeWindow_release(w: *mut c_void); }
 
 const TRIANGLES: U = 4; const TEX2D: U = 0x0DE1; const RGBA: U = 0x1908; const UBYTE: U = 0x1401; const FLOAT: U = 0x1406;
 const FB: U = 0x8D40; const RB: U = 0x8D41; const CA0: U = 0x8CE0; const DA: U = 0x8D00;
@@ -77,7 +80,7 @@ unsafe fn uni(p: U, n: &str) -> I { let c = format!("{}\0", n); glGetUniformLoca
 
 impl R {
     unsafe fn surface(&mut self, fbp: u32, w: i32, h: i32) -> (U, i32, i32, i32, i32) {
-        let (pw, ph) = (((w as f32 * self.scale) as i32).max(1), ((h as f32 * self.scale) as i32).max(1));
+        let (pw, _ph) = (((w as f32 * self.scale) as i32).max(1), ((h as f32 * self.scale) as i32).max(1));
         let need = match self.surfs.get(&fbp) { Some(s) => s.w != w || s.h < h, None => true };
         if need {
             let h2 = self.surfs.get(&fbp).map(|s| s.h.max(h)).unwrap_or(h);
@@ -114,7 +117,12 @@ impl R {
         glEnable(0x0B71);
         let func = if !st.zte { 0x207 } else { match st.ztst { 0 => 0x200, 1 => 0x207, 2 => 0x206, _ => 0x204 } };
         glDepthFunc(func); glDepthMask(if st.zmask { 0 } else { 1 });
-        let m = st.fbmask; glColorMask((m & 0xff != 0xff) as u8, (m & 0xff00 != 0xff00) as u8, (m & 0xff0000 != 0xff0000) as u8, (m & 0xff000000 != 0xff000000) as u8);
+        // alpha test NEVER with AFAIL != KEEP: every fragment "fails" but still writes part of the buffers
+        let never_fail = st.ate && st.atst == 0 && st.afail != 0;
+        let (mut cmk, mut zoff) = (st.fbmask, st.zmask);
+        if never_fail { match st.afail { 1 => { zoff = true; } 2 => { cmk = 0xffffffff; } _ => { zoff = true; cmk |= 0xff000000; } } }
+        if never_fail { glDepthMask(if zoff { 0 } else { 1 }); }
+        let m = cmk; glColorMask((m & 0xff != 0xff) as u8, (m & 0xff00 != 0xff00) as u8, (m & 0xff0000 != 0xff0000) as u8, (m & 0xff000000 != 0xff000000) as u8);
         if st.abe {
             let al = st.alpha; let (a, bb, c, d) = ((al & 3) as u32, ((al >> 2) & 3) as u32, ((al >> 4) & 3) as u32, ((al >> 6) & 3) as u32); let fix = ((al >> 32) & 0xff) as f32 / 128.0;
             // factor for C: 0 As, 1 Ad, 2 FIX
@@ -141,7 +149,7 @@ impl R {
             let f = if st.linear { 0x2601 } else { 0x2600 };
             glTexParameteri(TEX2D, 0x2800, f); glTexParameteri(TEX2D, 0x2801, f); glTexParameteri(TEX2D, 0x2802, wrap(st.wms)); glTexParameteri(TEX2D, 0x2803, wrap(st.wmt));
         }
-        glUniform1i(self.u[1], tme); glUniform1i(self.u[2], st.tfx as I); glUniform1i(self.u[3], st.tcc as I); glUniform1i(self.u[4], st.ate as I);
+        glUniform1i(self.u[1], tme); glUniform1i(self.u[2], st.tfx as I); glUniform1i(self.u[3], st.tcc as I); glUniform1i(self.u[4], (st.ate && !never_fail) as I);
         glUniform1i(self.u[5], st.atst as I); glUniform1i(self.u[6], st.aref as I); glUniform2f(self.u[7], ts.0, ts.1);
         glBindBuffer(0x8892, self.vbo);
         glBufferData(0x8892, (b.verts.len() * std::mem::size_of::<GlVert>()) as isize, b.verts.as_ptr() as *const c_void, 0x88E0);
@@ -170,7 +178,26 @@ impl R {
             glUniform1i(self.bu[1], 0);
             glDrawArrays(TRIANGLES, 0, 3);
         }
+        #[cfg(feature = "gl_headless")] if self.frame % 30 == 0 { self.dump(); }
+        #[cfg(feature = "gl_headless")] if self.frame % 150 == 0 { for (fbp, sf) in self.surfs.iter() {
+            glBindFramebuffer(FB, sf.fbo); let (w, h) = (sf.pw, sf.ph); let mut px = vec![0u8; (w * h * 4) as usize];
+            glReadPixels(0, 0, w, h, RGBA, UBYTE, px.as_mut_ptr() as *mut c_void);
+            let mut out = format!("P6\n{} {}\n255\n", w, h).into_bytes();
+            for y in (0..h).rev() { for x in 0..w { let o = ((y * w + x) * 4) as usize; out.extend_from_slice(&px[o..o + 3]); } }
+            let dir = std::env::var("PS2_SHOTS").unwrap_or("/tmp/shots".into());
+            let _ = std::fs::write(format!("{}/s{:05}_fbp{}.ppm", dir, self.frame, fbp), out); }
+            glBindFramebuffer(FB, 0); }
         eglSwapBuffers(self.d, self.s);
+    }
+
+    #[cfg(feature = "gl_headless")]
+    unsafe fn dump(&self) {
+        let (w, h) = (self.win_w, self.win_h); let mut px = vec![0u8; (w * h * 4) as usize];
+        glReadPixels(0, 0, w, h, RGBA, UBYTE, px.as_mut_ptr() as *mut c_void);
+        let mut out = format!("P6\n{} {}\n255\n", w, h).into_bytes();
+        for y in (0..h).rev() { for x in 0..w { let o = ((y * w + x) * 4) as usize; out.extend_from_slice(&px[o..o + 3]); } }
+        let dir = std::env::var("PS2_SHOTS").unwrap_or("/tmp/shots".into()); let _ = std::fs::create_dir_all(&dir);
+        let _ = std::fs::write(format!("{}/f{:05}.ppm", dir, self.frame), out);
     }
 
     unsafe fn exec(&mut self, c: Cmd) {
@@ -190,9 +217,12 @@ impl R {
 
 pub unsafe fn render_thread(win: *mut c_void, scale: f32, frameskip: u32, running: &'static dyn Fn() -> bool) {
     let d = eglGetDisplay(std::ptr::null_mut()); eglInitialize(d, std::ptr::null_mut(), std::ptr::null_mut());
-    let ca = [0x3024, 8, 0x3023, 8, 0x3022, 8, 0x3040, 0x40, 0x3038];
+    eglBindAPI(0x30A0);
+    #[cfg(feature = "gl_headless")] let ca = [0x3024, 8, 0x3023, 8, 0x3022, 8, 0x3033, 1, 0x3040, 0x40, 0x3038];
+    #[cfg(not(feature = "gl_headless"))] let ca = [0x3024, 8, 0x3023, 8, 0x3022, 8, 0x3040, 0x40, 0x3038];
     let mut cfg: *mut c_void = std::ptr::null_mut(); let mut n = 0; eglChooseConfig(d, ca.as_ptr(), &mut cfg, 1, &mut n);
-    let s = eglCreateWindowSurface(d, cfg, win, std::ptr::null());
+    #[cfg(feature = "gl_headless")] let s = eglCreatePbufferSurface(d, cfg, [0x3057, 1576, 0x3056, 720, 0x3038].as_ptr());
+    #[cfg(not(feature = "gl_headless"))] let s = eglCreateWindowSurface(d, cfg, win, std::ptr::null());
     let cx = eglCreateContext(d, cfg, std::ptr::null_mut(), [0x3098, 3, 0x3038].as_ptr());
     eglMakeCurrent(d, s, s, cx); eglSwapInterval(d, 1);
     let (mut ww, mut wh) = (0, 0); eglQuerySurface(d, s, 0x3057, &mut ww); eglQuerySurface(d, s, 0x3056, &mut wh);
@@ -213,5 +243,5 @@ pub unsafe fn render_thread(win: *mut c_void, scale: f32, frameskip: u32, runnin
                 glBindFramebuffer(FB, 0); glViewport(0, 0, r.win_w, r.win_h); let t = (crate::sys::VBLANKS as f32 * 0.02).sin() * 0.5 + 0.5; glClearColor(0.05, 0.05 + 0.2 * t, 0.15, 1.0); glClear(0x4000); eglSwapBuffers(d, s); idle = 0; } }
         }
     }
-    ANativeWindow_release(win);
+    #[cfg(target_os = "android")] ANativeWindow_release(win);
 }

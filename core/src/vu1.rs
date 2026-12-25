@@ -18,8 +18,10 @@ const MAXF: u32 = 0x7f7fffff;
 struct Vu {
     vf: [[u32; 4]; 32], vi: [u32; 16], acc: [u32; 4], q: u32, p: u32, i: u32, r: u32, mac: u32, stat: u32, clip: u32, tpc: u32,
     runs: u64, instrs: u64, kicks: u64, unk: u32,
+    cycle: u64, qpend: Option<(u64, u32, u32)>, ppend: Option<(u64, u32)>,
 }
-static mut VU: Vu = Vu { vf: [[0; 4]; 32], vi: [0; 16], acc: [0; 4], q: 0, p: 0, i: 0, r: 0x3f800000, mac: 0, stat: 0, clip: 0, tpc: 0, runs: 0, instrs: 0, kicks: 0, unk: 0 };
+pub static mut TRACE_RUN: u64 = 0; static mut CPC: u32 = 0;
+static mut VU: Vu = Vu { vf: [[0; 4]; 32], vi: [0; 16], acc: [0; 4], q: 0, p: 0, i: 0, r: 0x3f800000, mac: 0, stat: 0, clip: 0, tpc: 0, runs: 0, instrs: 0, kicks: 0, unk: 0, cycle: 0, qpend: None, ppend: None };
 
 struct Up { vf: Option<(usize, u32, [u32; 4])>, acc: Option<(u32, [u32; 4])>, mac: Option<(u32, u32)>, clip: Option<u32> }
 
@@ -43,7 +45,8 @@ pub unsafe fn run(pc_bytes: u32, v: &mut Vif) {
         guard += 1; if guard > 4_000_000 { eprintln!("[vu1] runaway program at pc={:x}", pc * 8); break; }
         let lo = std::ptr::read_unaligned(micro.add(pc as usize * 8) as *const u32);
         let hi = std::ptr::read_unaligned(micro.add(pc as usize * 8 + 4) as *const u32);
-        vu.instrs += 1;
+        vu.instrs += 1; CPC = pc; vu.tick();
+        if TRACE_RUN == vu.runs { eprintln!("[vu1t] pc={:x} {:08x} {:08x} q={} vf4={:?} vf5={:?} vf6={:?} vf7={:?}", pc * 8, hi, lo, f(vu.q), vu.vf[4].map(f), vu.vf[5].map(f), vu.vf[6].map(f), vu.vf[7].map(f)); }
         let up = vu.upper(hi);
         let mut newbr = None;
         if hi & 0x8000_0000 != 0 { vu.i = lo; }
@@ -54,10 +57,18 @@ pub unsafe fn run(pc_bytes: u32, v: &mut Vif) {
         if hi & 0x4000_0000 != 0 { ending = 1; }
         match was { Some(t) => pc = t & 0x7ff, None => { pc = (pc + 1) & 0x7ff; pend = newbr; } }
     }
+    vu.flush_q(); vu.flush_p();
     vu.tpc = pc;
 }
 
 impl Vu {
+    fn flush_q(&mut self) { if let Some((_, q, fl)) = self.qpend.take() { self.q = q; self.stat = (self.stat & 0xfcf) | fl | ((fl << 6) & 0xc00); } }
+    fn flush_p(&mut self) { if let Some((_, p)) = self.ppend.take() { self.p = p; } }
+    #[inline] fn tick(&mut self) {
+        self.cycle += 1;
+        if let Some((c, _, _)) = self.qpend { if self.cycle >= c { self.flush_q(); } }
+        if let Some((c, _)) = self.ppend { if self.cycle >= c { self.flush_p(); } }
+    }
     #[inline] fn vi(&self, r: u32) -> u32 { self.vi[(r & 15) as usize] }
     #[inline] fn set_vi(&mut self, r: u32, v: u32) { let r = (r & 15) as usize; if r != 0 { self.vi[r] = v & 0xffff; } }
 
@@ -171,7 +182,7 @@ impl Vu {
         let br = |t: i32| -> Option<u32> { Some(((pc as i32 + 1 + t) as u32) & 0x7ff) };
         match op {
             0x00 => { let p = rd(qaddr(self.vi(is))); ldv(self, p, it, dm); }
-            0x01 => { let p = wr(qaddr(self.vi(it))); stv(self, p, is, dm); }
+            0x01 => { let p = wr(qaddr(self.vi(it))); if TRACE_RUN == self.runs { eprintln!("[vu1t] SQ pc={:x} vi{}={:x} addr={:x} vf{}={:?} q={}", CPC*8, it, self.vi(it), qaddr(self.vi(it)), is, self.vf[is as usize].map(f), f(self.q)); } stv(self, p, is, dm); }
             0x04 => { let p = rd(qaddr(self.vi(is))); let c = first_comp(dm); self.set_vi(it, std::ptr::read_unaligned(p.add(c))); }
             0x05 => { let p = wr(qaddr(self.vi(is))); let v = self.vi(it); for c in 0..4 { if dm & (8 >> c) != 0 { std::ptr::write_unaligned(p.add(c), v); } } }
             0x08 => { let i15 = ((lo >> 10) & 0x7800) | (lo & 0x7ff); self.set_vi(it, self.vi(is).wrapping_add(i15)); }
@@ -223,7 +234,8 @@ impl Vu {
         let wr = |ad: u32| -> *mut u32 { mem.add(((ad & 0x3ff) * 16) as usize) as *mut u32 };
         macro_rules! setv { ($ft:expr, $vals:expr) => {{ let ftv = $ft as usize; if ftv != 0 { let v: [u32; 4] = $vals; for c in 0..4 { if dm & (8 >> c) != 0 { self.vf[ftv][c] = v[c]; } } } }}; }
         let sq3 = |v: [u32; 4]| -> f32 { let x = vd(v[0]); let y = vd(v[1]); let z = vd(v[2]); x * x + y * y + z * z };
-        let setp = |s: &mut Vu, x: f32| { s.p = fin(x).0; };
+        let lat = [0u64, 0, 0, 0][0]; let _ = lat; let cyc = self.cycle; let setp = |s: &mut Vu, x: f32, l: u64| { s.ppend = Some((cyc + l, fin(x).0)); };
+        let q0 = self.q;
         match (tb, sel) {
             (0, 12) => setv!(it, a),
             (1, 12) => setv!(it, [a[1], a[2], a[3], a[0]]),
@@ -231,22 +243,20 @@ impl Vu {
             (1, 13) => { let ad = self.vi(it); let p = wr(ad); for c in 0..4 { if dm & (8 >> c) != 0 { std::ptr::write_unaligned(p.add(c), a[c]); } } if it != 0 { self.set_vi(it, ad + 1); } }
             (2, 13) => { if is != 0 { self.set_vi(is, self.vi(is).wrapping_sub(1)); } let p = rd(self.vi(is)); if it != 0 { for c in 0..4 { if dm & (8 >> c) != 0 { self.vf[it as usize][c] = std::ptr::read_unaligned(p.add(c)); } } } }
             (3, 13) => { if it != 0 { self.set_vi(it, self.vi(it).wrapping_sub(1)); } let p = wr(self.vi(it)); for c in 0..4 { if dm & (8 >> c) != 0 { std::ptr::write_unaligned(p.add(c), a[c]); } } }
-            (0, 14) => { // DIV
-                let (fsv, ftv) = (a[fsf], b[ftf]); self.stat &= !0x30;
-                if vd(ftv) == 0.0 {
-                    self.stat |= if vd(fsv) == 0.0 { 0x10 } else { 0x20 }; self.stat |= (self.stat & 0x30) << 6;
-                    self.q = if (ftv ^ fsv) & 0x8000_0000 != 0 { 0xff7fffff } else { MAXF };
-                } else { self.q = fin(vd(fsv) / vd(ftv)).0; }
+            (0, 14) => { // DIV (latency 7)
+                let (fsv, ftv) = (a[fsf], b[ftf]); let (qv, fl);
+                if vd(ftv) == 0.0 { fl = if vd(fsv) == 0.0 { 0x10 } else { 0x20 }; qv = if (ftv ^ fsv) & 0x8000_0000 != 0 { 0xff7fffff } else { MAXF }; }
+                else { fl = 0; qv = fin(vd(fsv) / vd(ftv)).0; }
+                self.qpend = Some((self.cycle + 7, qv, fl));
             }
-            (1, 14) => { let ftv = b[ftf]; self.stat &= !0x30; if ftv & 0x8000_0000 != 0 { self.stat |= 0x10; self.stat |= 0x400; } self.q = fin(vd(ftv).abs().sqrt()).0; }
-            (2, 14) => {
-                let (fsv, ftv) = (a[fsf], b[ftf]); self.stat &= !0x30;
-                if ftv & 0x8000_0000 != 0 { self.stat |= 0x10; }
-                if vd(ftv) == 0.0 { self.stat |= if vd(fsv) != 0.0 { 0x20 } else { 0x10 }; self.q = (fsv & 0x8000_0000) | MAXF; }
-                else { self.q = fin(vd(fsv) / vd(ftv).abs().sqrt()).0; }
-                self.stat |= (self.stat & 0x30) << 6;
+            (1, 14) => { let ftv = b[ftf]; let fl = if ftv & 0x8000_0000 != 0 { 0x10 } else { 0 }; self.qpend = Some((self.cycle + 7, fin(vd(ftv).abs().sqrt()).0, fl)); }
+            (2, 14) => { // RSQRT (latency 13)
+                let (fsv, ftv) = (a[fsf], b[ftf]); let mut fl = if ftv & 0x8000_0000 != 0 { 0x10 } else { 0 }; let qv;
+                if vd(ftv) == 0.0 { fl |= if vd(fsv) != 0.0 { 0x20 } else { 0x10 }; qv = (fsv & 0x8000_0000) | MAXF; }
+                else { qv = fin(vd(fsv) / vd(ftv).abs().sqrt()).0; }
+                self.qpend = Some((self.cycle + 13, qv, fl));
             }
-            (3, 14) => {}
+            (3, 14) => { self.flush_q(); }
             (0, 15) => { self.set_vi(it, a[fsf] & 0xffff); }
             (1, 15) => { let v = self.vi(is) as u16 as i16 as i32 as u32; setv!(it, [v; 4]); }
             (2, 15) => { let p = rd(self.vi(is)); let c = first_comp(dm); self.set_vi(it, std::ptr::read_unaligned(p.add(c))); }
@@ -259,22 +269,23 @@ impl Vu {
             (0, 26) => self.set_vi(it, top),
             (1, 26) => self.set_vi(it, itop),
             (0, 27) => { let ad = self.vi(is); self.xgkick(mem, ad); }
-            (0, 28) => { let v = sq3(a); setp(self, v); }
-            (1, 28) => { let v = sq3(a); setp(self, if v == 0.0 { f32::from_bits(MAXF) } else { 1.0 / v }); }
-            (2, 28) => { let v = sq3(a).sqrt(); setp(self, v); }
-            (3, 28) => { let v = sq3(a).sqrt(); setp(self, if v == 0.0 { f32::from_bits(MAXF) } else { 1.0 / v }); }
-            (0, 29) => { let (x, y) = (vd(a[0]), vd(a[1])); setp(self, if x == 0.0 { if y == 0.0 { 0.0 } else { std::f32::consts::FRAC_PI_2.copysign(y) } } else { (y / x).atan() }); }
-            (1, 29) => { let (x, z) = (vd(a[0]), vd(a[2])); setp(self, if x == 0.0 { if z == 0.0 { 0.0 } else { std::f32::consts::FRAC_PI_2.copysign(z) } } else { (z / x).atan() }); }
-            (2, 29) => { let v = vd(a[0]) + vd(a[1]) + vd(a[2]) + vd(a[3]); setp(self, v); }
-            (0, 30) => { let v = vd(a[fsf]).abs().sqrt(); setp(self, v); }
-            (1, 30) => { let v = vd(a[fsf]).abs().sqrt(); setp(self, if v == 0.0 { f32::from_bits(MAXF) } else { 1.0 / v }); }
-            (2, 30) => { let v = vd(a[fsf]); setp(self, if v == 0.0 { f32::from_bits(MAXF) } else { 1.0 / v }); }
-            (0, 31) => { let v = vd(a[fsf]).sin(); setp(self, v); }
-            (1, 31) => { let v = vd(a[fsf]).atan(); setp(self, v); }
-            (2, 31) => { let v = (-vd(a[fsf])).exp(); setp(self, v); }
-            (3, 28) | (3, 30) => {}
+            (0, 28) => { let v = sq3(a); setp(self, v, 11); }
+            (1, 28) => { let v = sq3(a); setp(self, if v == 0.0 { f32::from_bits(MAXF) } else { 1.0 / v }, 18); }
+            (2, 28) => { let v = sq3(a).sqrt(); setp(self, v, 18); }
+            (3, 28) => { let v = sq3(a).sqrt(); setp(self, if v == 0.0 { f32::from_bits(MAXF) } else { 1.0 / v }, 24); }
+            (0, 29) => { let (x, y) = (vd(a[0]), vd(a[1])); setp(self, if x == 0.0 { if y == 0.0 { 0.0 } else { std::f32::consts::FRAC_PI_2.copysign(y) } } else { (y / x).atan() }, 54); }
+            (1, 29) => { let (x, z) = (vd(a[0]), vd(a[2])); setp(self, if x == 0.0 { if z == 0.0 { 0.0 } else { std::f32::consts::FRAC_PI_2.copysign(z) } } else { (z / x).atan() }, 54); }
+            (2, 29) => { let v = vd(a[0]) + vd(a[1]) + vd(a[2]) + vd(a[3]); setp(self, v, 12); }
+            (0, 30) => { let v = vd(a[fsf]).abs().sqrt(); setp(self, v, 12); }
+            (1, 30) => { let v = vd(a[fsf]).abs().sqrt(); setp(self, if v == 0.0 { f32::from_bits(MAXF) } else { 1.0 / v }, 18); }
+            (2, 30) => { let v = vd(a[fsf]); setp(self, if v == 0.0 { f32::from_bits(MAXF) } else { 1.0 / v }, 12); }
+            (0, 31) => { let v = vd(a[fsf]).sin(); setp(self, v, 29); }
+            (1, 31) => { let v = vd(a[fsf]).atan(); setp(self, v, 54); }
+            (2, 31) => { let v = (-vd(a[fsf])).exp(); setp(self, v, 44); }
+            (3, 30) => { self.flush_p(); }
             _ => self.bad(lo),
         }
+        if self.q != q0 && (self.q & 0x7fffffff) == MAXF { static mut NQ: u32 = 0; NQ += 1; if NQ <= 10 { eprintln!("[vu1] Q<-MAX run#{} pc={:x} kind=({},{}) fs=vf{}={:?} ft=vf{}={:?} fsf={} ftf={}", self.runs, CPC * 8, tb, sel, is, a.map(f), it, b.map(f), fsf, ftf); } }
         None
     }
 
@@ -284,6 +295,7 @@ impl Vu {
         loop {
             let t = std::ptr::read_unaligned(mem.add(a as usize * 16) as *const u64);
             let nloop = (t & 0x7fff) as usize; let eop = (t >> 15) & 1 != 0; let flg = (t >> 58) & 3; let nr = ((t >> 60) & 15) as usize; let nreg = if nr == 0 { 16 } else { nr };
+            if TRACE_RUN == self.runs { let w = mem.add(a as usize * 16) as *const u32; for k in 0..(1 + nloop * nreg).min(14) { eprintln!("[vu1t] gif a={:x} qw{}: {:08x} {:08x} {:08x} {:08x} | {} {} {}", a, k, *w.add(k*4), *w.add(k*4+1), *w.add(k*4+2), *w.add(k*4+3), f(*w.add(k*4)), f(*w.add(k*4+1)), f(*w.add(k*4+2))); } }
             let qw = match flg { 0 => nloop * nreg, 1 => (nloop * nreg + 1) / 2, 2 => nloop, _ => 0 };
             let mut total = 1 + qw; let mut cur = a as usize;
             while total > 0 {

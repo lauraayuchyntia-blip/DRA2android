@@ -13,6 +13,7 @@ path = "src/main.rs"
 
 [features]
 gl_check = []
+gl_headless = ["gl_check"]
 
 [build-dependencies]
 cc = { version = "1", features = ["parallel"] }

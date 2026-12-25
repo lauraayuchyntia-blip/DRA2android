@@ -5,4 +5,5 @@ object Native {
     external fun nativeBench(): Long
     external fun nativeStart(surface: Surface, isoFd: Int)
     external fun nativeStop()
+    external fun nativeButtons(mask: Int)
 }

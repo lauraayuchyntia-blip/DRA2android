@@ -33,10 +33,11 @@ unsafe fn serve(sid: u32, fno: u32, data: &[u8], rsize: usize) -> Vec<u8> {
         0x80000100 | 0x80000101 => { if fno == 1 {
             let wd = |i: usize| u32::from_le_bytes([data[i * 4], data[i * 4 + 1], data[i * 4 + 2], data[i * 4 + 3]]);
             let cmd = wd(0);
+            { static mut NPAD: u32 = 0; NPAD += 1; if NPAD < 60 { eprintln!("IOP padcmd sid={:x} {:x} args={:x} {:x} {:x} {:x} {:x}", sid, cmd, wd(1), wd(2), wd(3), wd(4), wd(5)); } }
             match cmd {
                 0x12 => put(&mut out, 3, 0x400),
                 0x10 => put(&mut out, 3, 1),
-                0x01 => { eprintln!("IOP pad: open port={} slot={} area={:08x}", wd(1), wd(2), wd(3)); PADAREA[(wd(1) & 1) as usize] = wd(3); put(&mut out, 3, 1); }
+                0x01 => { eprintln!("IOP pad: open port={} slot={} area={:08x}", wd(1), wd(2), wd(3)); if wd(2) == 0 { PADAREA[(wd(1) & 1) as usize] = wd(4); } put(&mut out, 3, 1); }
                 0x0c => put(&mut out, 3, 2),   // port max
                 0x0d => put(&mut out, 3, 1),   // slot max
                 0x09 => put(&mut out, 3, 0xffff),
@@ -156,14 +157,22 @@ static mut PADFRAME: u32 = 0;
 /// called once per vblank: refresh pad buffers in EE memory
 pub unsafe fn pad_vblank() {
     PADFRAME += 1;
+    { static mut AUTO: i32 = -1; if AUTO == -1 { AUTO = std::env::var("PS2_AUTOPRESS").ok().and_then(|v| v.parse().ok()).unwrap_or(0); }
+      if AUTO > 0 { let ph = PADFRAME % (AUTO as u32 * 2); TOUCH_BUTTONS = if ph < 20 { 0x4008 } else { 0 }; } }
     for p in 0..2 { let a = PADAREA[p]; if a == 0 { continue; }
         for half in 0..2u32 { let b = a + half * 0x80;
-            wr32(b, PADFRAME); *EE.add(((b + 4) & 0x1ffffff) as usize) = 6; *EE.add(((b + 5) & 0x1ffffff) as usize) = 0; *EE.add(((b + 6) & 0x1ffffff) as usize) = 1;
-            let d = [0x00u8, 0x79, 0xff, 0xff, 0x80, 0x80, 0x80, 0x80]; for (i, v) in d.iter().enumerate() { *EE.add(((b + 0x10 + i as u32) & 0x1ffffff) as usize) = *v; }
-            for i in 8..32 { *EE.add(((b + 0x10 + i) & 0x1ffffff) as usize) = 0; }
-            wr32(b + 0x30, 0x12);
+            let mut d = [0u8; 0x80];
+            let btn = TOUCH_BUTTONS & 0xffff; let bt = !btn as u16; // active low
+            d[0] = 0x00; d[1] = 0x79; d[2] = bt as u8; d[3] = (bt >> 8) as u8;
+            d[4] = 0x80; d[5] = 0x80; d[6] = 0x80; d[7] = 0x80;
+            d[0x58..0x5c].copy_from_slice(&PADFRAME.to_le_bytes()); d[0x60] = 32;
+            d[0x50] = 4; d[0x52] = 7; d[0x64] = 0; d[0x65] = 0x79; d[0x68] = 2; d[0x69] = 1;
+            d[0x70] = 6; d[0x71] = 0; d[0x72] = 1;
+            for (i, v) in d.iter().enumerate() { *EE.add(((b + i as u32) & 0x1ffffff) as usize) = *v; }
         } }
 }
+/// button bitmask (PS2 order, bit set = pressed) written by the Android touch overlay
+pub static mut TOUCH_BUTTONS: u32 = 0;
 
 pub static mut ISO: Option<crate::iso::Iso> = None;
 pub unsafe fn set_iso(i: crate::iso::Iso) { ISO = Some(i); }
