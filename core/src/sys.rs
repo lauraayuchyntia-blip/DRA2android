@@ -148,7 +148,8 @@ static mut NEXT_HID: u32 = 1;
 pub unsafe extern "C" fn ps2_syscall(pc: u32) {
     let n = R[3] as i32; let num = n.unsigned_abs() as usize;
     let a = [R[4] as u32, R[5] as u32, R[6] as u32, R[7] as u32];
-    if SYSLOG { eprintln!("syscall {:#x} a0={:x} a1={:x} a2={:x} a3={:x} @{:08x}", num, a[0], a[1], a[2], a[3], pc); }
+    if SYSLOG { eprintln!("syscall {:#x} a0={:x} a1={:x} a2={:x} a3={:x} @{:08x}", num, a[0], a[1], a[2], a[3], pc);
+        if num == 0x44 && a[0] == 0 { let sp = R[29] as u32; let mut v = vec![]; for i in 0..96 { let x = rd32(sp + i * 4); if x >= 0x100000 && x < 0x429380 && x & 3 == 0 { v.push(format!("{:x}", x)); } } eprintln!("   WaitSema(0) ra={:x} gp616={:x} gp7620={:x} gp7624={:x} gp7628={:x} gp5404={:x} stack-ra: {}", R[31] as u32, rd32(R[28] as u32+616), rd32(R[28] as u32+7620), rd32(R[28] as u32+7624), rd32(R[28] as u32+7628), rd32(R[28] as u32+5404), v.join(" ")); } }
     if num == 0x83 { // game-installed memory word finder: HLE (bounded to real RAM)
         let lo = a[0] & 0x1fffffff; let hi = (a[1] & 0x1fffffff).min(EE_RAM as u32); let mut found = 0u32;
         if a[0] >= 0x1000 { let mut p = lo & !3; while p + 4 <= hi { if rd32(p) == a[2] { found = p | (a[0] & 0xe0000000); break; } p += 4; } }
@@ -201,12 +202,14 @@ pub unsafe extern "C" fn ps2_syscall(pc: u32) {
         0x40 => { let p = a[0]; let mut g = SCHED.lock().unwrap(); let s = g.as_mut().unwrap(); s.sema.push(Sema { used: true, count: rd32(p + 8) as i32, max: rd32(p + 4) as i32, waitq: VecDeque::new() }); g_ret = Some((s.sema.len() - 1) as u64); }
         0x41 => { let mut g = SCHED.lock().unwrap(); g.as_mut().unwrap().sema[a[0] as usize].used = false; g_ret = Some(a[0] as u64); }
         0x42 | 0x43 => { let id = a[0] as usize; let mut g = SCHED.lock().unwrap(); let s = g.as_mut().unwrap();
+            if id >= s.sema.len() || !s.sema[id].used { g_ret = Some((-1i64) as u64); } else
             if let Some(t) = s.sema[id].waitq.pop_front() { s.thr[t].st = St::Ready; if num == 0x42 { resched_cur(g); } } else { s.sema[id].count += 1; }
-            g_ret = Some(id as u64); }
+            if g_ret.is_none() { g_ret = Some(id as u64); } }
         0x44 => { let id = a[0] as usize; let mut g = SCHED.lock().unwrap(); let s = g.as_mut().unwrap();
+            if id >= s.sema.len() || !s.sema[id].used { g_ret = Some((-1i64) as u64); } else
             if s.sema[id].count > 0 { s.sema[id].count -= 1; } else { s.sema[id].waitq.push_back(me); s.thr[me].st = St::WaitSema(id); resched_cur(g); }
-            g_ret = Some(id as u64); }
-        0x45 | 0x46 => { let id = a[0] as usize; let mut g = SCHED.lock().unwrap(); let s = g.as_mut().unwrap(); if s.sema[id].count > 0 { s.sema[id].count -= 1; g_ret = Some(id as u64); } else { g_ret = Some((-1i64) as u64); } }
+            if g_ret.is_none() { g_ret = Some(id as u64); } }
+        0x45 | 0x46 => { let id = a[0] as usize; let mut g = SCHED.lock().unwrap(); let s = g.as_mut().unwrap(); if id < s.sema.len() && s.sema[id].used && s.sema[id].count > 0 { s.sema[id].count -= 1; g_ret = Some(id as u64); } else { g_ret = Some((-1i64) as u64); } }
         _ => { eprintln!("UNIMPLEMENTED syscall {:#x} a0={:x} a1={:x} a2={:x} a3={:x} @{:08x} ra={:08x}", num, a[0], a[1], a[2], a[3], pc, R[31] as u32); }
     }
     R[2] = g_ret.unwrap_or(0);

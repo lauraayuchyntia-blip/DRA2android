@@ -27,6 +27,11 @@ unsafe fn serve(sid: u32, fno: u32, data: &[u8], rsize: usize) -> Vec<u8> {
             0xff => { put(&mut out, 0, 0x30303832); }
             _ => {}
         },
+        0x80000400 | 0x80000401 => { // memory card server: report versions, no card inserted
+            if fno == 0xfe { put(&mut out, 0, 0); put(&mut out, 1, 0x020a); put(&mut out, 2, 0x020e); }
+            else if fno == 0x70 || fno == 0x71 { put(&mut out, 0, 0); } // init-type calls
+            else { put(&mut out, 0, 0xffff_ffff); } // -1: no card / changed
+        }
         0x12 => disk(fno, data, &mut out),
         0x11 => {}
         0x10 => {}
@@ -164,7 +169,7 @@ pub unsafe fn pad_vblank() {
             let mut d = [0u8; 0x80];
             let btn = TOUCH_BUTTONS & 0xffff; let bt = !btn as u16; // active low
             d[0] = 0x00; d[1] = 0x79; d[2] = bt as u8; d[3] = (bt >> 8) as u8;
-            d[4] = 0x80; d[5] = 0x80; d[6] = 0x80; d[7] = 0x80;
+            d[4] = 0x80; d[5] = 0x80; d[6] = TOUCH_LX as u8; d[7] = TOUCH_LY as u8;
             d[0x58..0x5c].copy_from_slice(&PADFRAME.to_le_bytes()); d[0x60] = 32;
             d[0x50] = 4; d[0x52] = 7; d[0x64] = 0; d[0x65] = 0x79; d[0x68] = 2; d[0x69] = 1;
             d[0x70] = 6; d[0x71] = 0; d[0x72] = 1;
@@ -173,6 +178,9 @@ pub unsafe fn pad_vblank() {
 }
 /// button bitmask (PS2 order, bit set = pressed) written by the Android touch overlay
 pub static mut TOUCH_BUTTONS: u32 = 0;
+/// left analog stick (0..255, 0x80 centered) from the on-screen joystick
+pub static mut TOUCH_LX: u32 = 0x80;
+pub static mut TOUCH_LY: u32 = 0x80;
 
 pub static mut ISO: Option<crate::iso::Iso> = None;
 pub unsafe fn set_iso(i: crate::iso::Iso) { ISO = Some(i); }

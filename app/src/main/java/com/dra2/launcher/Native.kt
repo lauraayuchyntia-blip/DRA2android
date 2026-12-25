@@ -6,4 +6,5 @@ object Native {
     external fun nativeStart(surface: Surface, isoFd: Int)
     external fun nativeStop()
     external fun nativeButtons(mask: Int)
+    external fun nativeStick(lx: Int, ly: Int)
 }
