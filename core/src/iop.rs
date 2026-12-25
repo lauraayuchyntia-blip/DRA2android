@@ -166,15 +166,25 @@ pub unsafe fn pad_vblank() {
       if AUTO > 0 { let ph = PADFRAME % (AUTO as u32 * 2); TOUCH_BUTTONS = if ph < 20 { 0x4008 } else { 0 }; } }
     // min-hold: a tap shorter than one game frame would otherwise be missed (game polls once per game frame)
     let cur = TOUCH_BUTTONS & 0xffff; let mut m = 0u32;
-    for k in 0..16 { if cur & (1 << k) != 0 { HOLD[k] = 10; } else if HOLD[k] > 0 { HOLD[k] -= 1; } if HOLD[k] > 0 { m |= 1 << k; } }
+    for k in 0..16 { if cur & (1 << k) != 0 { HOLD[k] = if (0x00f0u32 >> k) & 1 != 0 && k < 8 { 1 } else { 10 }; } else if HOLD[k] > 0 { HOLD[k] -= 1; } if HOLD[k] > 0 { m |= 1 << k; } }
     if m != LASTM { eprintln!("[pad] buttons {:04x} (raw {:04x}) stick {:02x},{:02x}", m, cur, TOUCH_LX, TOUCH_LY); LASTM = m; }
-    let effm = m;
+    pad_write(m);
+}
+/// immediate refresh from the touch thread (no waiting for the next vblank); d-pad/stick are never held
+pub unsafe fn pad_touch() {
+    let cur = TOUCH_BUTTONS & 0xffff;
+    pad_write(LASTM | cur);
+}
+unsafe fn pad_write(effm: u32) {
     for p in 0..2 { let a = PADAREA[p]; if a == 0 { continue; }
         for half in 0..2u32 { let b = a + half * 0x80;
             let mut d = [0u8; 0x80];
             let btn = effm;
             let bt = !btn as u16; // active low
             d[0] = 0x00; d[1] = 0x79; d[2] = bt as u8; d[3] = (bt >> 8) as u8;
+            { // DualShock2 pressure bytes (right,left,up,down,tri,circle,cross,square,L1,R1,L2,R2); 0xff when pressed
+              let order = [0x20u32, 0x80, 0x10, 0x40, 0x1000, 0x2000, 0x4000, 0x8000, 0x400, 0x800, 0x100, 0x200];
+              for (i, m) in order.iter().enumerate() { d[8 + i] = if btn & m != 0 { 0xff } else { 0 }; } }
             d[4] = 0x80; d[5] = 0x80; d[6] = TOUCH_LX as u8; d[7] = TOUCH_LY as u8;
             d[0x58..0x5c].copy_from_slice(&PADFRAME.to_le_bytes()); d[0x60] = 32;
             d[0x50] = 4; d[0x52] = 7; d[0x64] = 0; d[0x65] = 0x79; d[0x68] = 2; d[0x69] = 1;

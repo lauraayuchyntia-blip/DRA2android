@@ -31,8 +31,8 @@ fn home() -> String { std::env::var("PS2_HOME").unwrap_or_else(|_| "/data/local/
     if let Ok(f) = std::fs::OpenOptions::new().create(true).write(true).truncate(true).open(format!("{}/ps2.log", h)) { use std::os::unix::io::AsRawFd; dup2(f.as_raw_fd(), 2); std::mem::forget(f); }
     std::thread::Builder::new().name("ps2-game".into()).stack_size(128 << 20).spawn(move || game_main(win as *mut c_void, iso_fd, h)).ok();
 }
-#[no_mangle] pub unsafe extern "system" fn Java_com_dra2_launcher_Native_nativeButtons(_e: *mut c_void, _c: *mut c_void, mask: i32) { crate::iop::TOUCH_BUTTONS = mask as u32; }
-#[no_mangle] pub unsafe extern "system" fn Java_com_dra2_launcher_Native_nativeStick(_e: *mut c_void, _c: *mut c_void, lx: i32, ly: i32) { crate::iop::TOUCH_LX = (lx & 0xff) as u32; crate::iop::TOUCH_LY = (ly & 0xff) as u32; }
+#[no_mangle] pub unsafe extern "system" fn Java_com_dra2_launcher_Native_nativeButtons(_e: *mut c_void, _c: *mut c_void, mask: i32) { crate::iop::TOUCH_BUTTONS = mask as u32; crate::iop::pad_touch(); }
+#[no_mangle] pub unsafe extern "system" fn Java_com_dra2_launcher_Native_nativeStick(_e: *mut c_void, _c: *mut c_void, lx: i32, ly: i32) { crate::iop::TOUCH_LX = (lx & 0xff) as u32; crate::iop::TOUCH_LY = (ly & 0xff) as u32; crate::iop::pad_touch(); }
 #[no_mangle] pub unsafe extern "system" fn Java_com_dra2_launcher_Native_nativeStop(_e: *mut c_void, _c: *mut c_void) { RUNNING = false; }
 
 unsafe fn game_main(win: *mut c_void, iso_fd: i32, h: String) {
