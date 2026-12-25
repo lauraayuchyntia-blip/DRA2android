@@ -13,7 +13,7 @@ unsafe fn iop_ram() -> &'static mut Vec<u8> { if IOPRAM.is_empty() { IOPRAM = ve
 unsafe fn iop_rd(a: u32, n: usize) -> Vec<u8> { let r = iop_ram(); let a = (a & 0x1fffff) as usize; r[a..(a + n).min(r.len())].to_vec() }
 /// RPC server dispatch by sid. Returns the receive-buffer contents.
 unsafe fn serve(sid: u32, fno: u32, data: &[u8], rsize: usize) -> Vec<u8> {
-    eprintln!("IOP RPC sid={:08x} fno={:x} send={:02x?} rsize={:x}", sid, fno, &data[..data.len().min(32)], rsize);
+    if sid != 0x10 && sid != 0x80000100 && sid != 0x80000101 { eprintln!("IOP RPC sid={:08x} fno={:x} send={:02x?} rsize={:x}", sid, fno, &data[..data.len().min(32)], rsize); }
     let mut out = vec![0u8; rsize];
     let put = |o: &mut Vec<u8>, i: usize, v: u32| { if i * 4 + 4 <= o.len() { o[i * 4..i * 4 + 4].copy_from_slice(&v.to_le_bytes()); } };
     match sid {
@@ -164,10 +164,16 @@ pub unsafe fn pad_vblank() {
     PADFRAME += 1;
     { static mut AUTO: i32 = -1; if AUTO == -1 { AUTO = std::env::var("PS2_AUTOPRESS").ok().and_then(|v| v.parse().ok()).unwrap_or(0); }
       if AUTO > 0 { let ph = PADFRAME % (AUTO as u32 * 2); TOUCH_BUTTONS = if ph < 20 { 0x4008 } else { 0 }; } }
+    // min-hold: a tap shorter than one game frame would otherwise be missed (game polls once per game frame)
+    let cur = TOUCH_BUTTONS & 0xffff; let mut m = 0u32;
+    for k in 0..16 { if cur & (1 << k) != 0 { HOLD[k] = 10; } else if HOLD[k] > 0 { HOLD[k] -= 1; } if HOLD[k] > 0 { m |= 1 << k; } }
+    if m != LASTM { eprintln!("[pad] buttons {:04x} (raw {:04x}) stick {:02x},{:02x}", m, cur, TOUCH_LX, TOUCH_LY); LASTM = m; }
+    let effm = m;
     for p in 0..2 { let a = PADAREA[p]; if a == 0 { continue; }
         for half in 0..2u32 { let b = a + half * 0x80;
             let mut d = [0u8; 0x80];
-            let btn = TOUCH_BUTTONS & 0xffff; let bt = !btn as u16; // active low
+            let btn = effm;
+            let bt = !btn as u16; // active low
             d[0] = 0x00; d[1] = 0x79; d[2] = bt as u8; d[3] = (bt >> 8) as u8;
             d[4] = 0x80; d[5] = 0x80; d[6] = TOUCH_LX as u8; d[7] = TOUCH_LY as u8;
             d[0x58..0x5c].copy_from_slice(&PADFRAME.to_le_bytes()); d[0x60] = 32;
@@ -177,6 +183,8 @@ pub unsafe fn pad_vblank() {
         } }
 }
 /// button bitmask (PS2 order, bit set = pressed) written by the Android touch overlay
+static mut HOLD: [u32; 16] = [0; 16];
+static mut LASTM: u32 = 0;
 pub static mut TOUCH_BUTTONS: u32 = 0;
 /// left analog stick (0..255, 0x80 centered) from the on-screen joystick
 pub static mut TOUCH_LX: u32 = 0x80;
